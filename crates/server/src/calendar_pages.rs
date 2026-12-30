@@ -332,7 +332,7 @@ pub async fn calendar_page(
                 }
             },
         }
-        @if app.store().calendar_accounts()?.is_empty() {
+        @if app.store().calendar_accounts()?.is_empty() && app.store().mail_accounts()?.is_empty() {
             p.hint { "Only due dates show so far. " a href="/accounts" { "Add an account" } " to see appointments." }
         }
     };

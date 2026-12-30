@@ -129,6 +129,7 @@ async fn four_mailboxes_give_appointments_and_nothing_in_them_changes() {
     );
     let calendar = visitor.get("/calendar?view=agenda").await.body;
     assert!(calendar.contains("Planning talk") && calendar.contains("cal-mail"));
+    assert!(!calendar.contains("Only due dates"));
 
     let review = visitor.get("/review").await.body;
     for words in [
