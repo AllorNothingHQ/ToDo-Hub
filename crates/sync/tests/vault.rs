@@ -78,6 +78,15 @@ fn find(store: &Store, text: &str) -> VaultTask {
         .unwrap_or_else(|| panic!("no vault task {text}"))
 }
 
+fn open_count(store: &Store) -> usize {
+    store
+        .vault_tasks()
+        .unwrap()
+        .iter()
+        .filter(|t| t.state == LineState::Open)
+        .count()
+}
+
 fn answers(store: &Store) -> Vec<Option<Answer>> {
     store
         .vault_requests()
@@ -310,15 +319,15 @@ fn changes_show_up_dates_stay_and_an_unreadable_note_loses_nothing() {
     );
 
     // A vault folder that is gone changes nothing.
-    let open = store.vault_open_count().unwrap();
+    let open = open_count(&store);
     fs::remove_dir_all(home.vault.path()).unwrap();
     home.keeper.pass();
     home.keeper.pass();
-    assert_eq!(store.vault_open_count().unwrap(), open);
+    assert_eq!(open_count(&store), open);
     assert!(home.keeper.status().problem.is_some());
 
     // Disconnecting the vault takes its tasks off the screens.
     home.keeper.forget().unwrap();
     home.keeper.pass();
-    assert_eq!(store.vault_open_count().unwrap(), 0);
+    assert_eq!(open_count(&store), 0);
 }
