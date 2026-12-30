@@ -271,7 +271,8 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
             _ => groups.push(vec![item]),
         }
     }
-    let writing_off = !open.is_empty() && vaults.values().all(|v| !v.writing);
+    // By the vault each task is in: another PC's vault may well take changes.
+    let off = open.iter().filter(|i| !i.writing).count();
     // Names are known only on the PC that has the vault.
     let unread: &[(String, String)] = status.as_ref().map_or(&[], |s| &s.unread);
     let unread_total: usize = match &status {
@@ -288,9 +289,13 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
         @if let Some(problem) = status.as_ref().and_then(|s| s.problem.as_ref()) {
             p.message.bad role="alert" { (problem) }
         }
-        @if writing_off {
+        @if off > 0 {
             p.message role="status" {
-                "Changing notes is off, so nothing is written to the vault. "
+                @if off == open.len() {
+                    "Changing notes is off, so nothing is written to the vault. "
+                } @else {
+                    "Changing notes is off for the greyed tasks, so nothing is written to their notes. "
+                }
                 @if status.is_some() { "Switch it on under " a href="/settings" { "Settings" } "." }
                 @else { "It is switched on under Settings in the app on the PC." }
             }

@@ -117,3 +117,23 @@ async fn with_writing_off_the_screen_says_so_and_takes_no_tick() {
     let settings = owner.post("/settings/vault/folder", &[]).await;
     assert_eq!(settings.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn one_vault_with_writing_off_is_said_even_if_another_writes() {
+    let site = Site::new();
+    let mut owner = site.claimed().await;
+    let store = filled(&site, true);
+    store
+        .save_scan(
+            "second",
+            false,
+            &[line("Work/Desk.md", "sort the desk", 1)],
+            &[],
+        )
+        .unwrap();
+    store
+        .set_vault_info("second", &VaultInfo::default())
+        .unwrap();
+    let page = owner.get("/vault").await.body;
+    assert!(page.contains("Changing notes is off for the greyed tasks"));
+}
