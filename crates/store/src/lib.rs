@@ -2,6 +2,7 @@
 //! changed field with its time and device, so that sync can be added without rewriting tables.
 
 mod accounts;
+mod calendars;
 mod sync;
 mod tasks;
 mod vault;
@@ -14,6 +15,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use uuid::Uuid;
 
 pub use accounts::{Device, User};
+pub use calendars::{
+    CALENDAR_COLORS, CalendarAccount, CalendarInfo, CalendarRecord, CalendarSnapshot,
+    CalendarState, FetchedCalendar, FetchedEvent, KnownCalendar, MAX_ACCOUNTS,
+};
 pub use sync::{PROTOCOL, Record, SyncAnswer, SyncRequest};
 pub use tasks::{List, Task, TaskData};
 pub use vault::{
@@ -21,11 +26,12 @@ pub use vault::{
 };
 
 /// The migrations in order. Never change one that was released: add the next.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
     include_str!("../migrations/0004.sql"),
+    include_str!("../migrations/0005.sql"),
 ];
 
 #[derive(Debug)]
@@ -35,6 +41,8 @@ pub enum Error {
     TooNew(i64),
     /// A record from another installation that cannot be stored.
     BadRecord,
+    /// More calendar data than is kept.
+    TooLarge,
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +54,7 @@ impl std::fmt::Display for Error {
                 "the database is at version {version}, which is newer than this program; update ToDo-Hub"
             ),
             Self::BadRecord => write!(f, "a change that cannot be stored"),
+            Self::TooLarge => write!(f, "more calendar data than ToDo-Hub keeps"),
         }
     }
 }
@@ -83,6 +92,8 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "foreign_keys", true)?;
+        // Removed appointments and passwords are overwritten, not only forgotten.
+        db.pragma_update(None, "secure_delete", true)?;
         // The container's root file system is read-only.
         db.pragma_update(None, "temp_store", "MEMORY")?;
 
@@ -96,8 +107,8 @@ impl Store {
             tx.execute_batch(sql)?;
             tx.pragma_update(None, "user_version", number as i64 + 1)?;
         }
-        // A server that was updated may hold vault records from before it knew them.
-        if done < 4 {
+        // A server that was updated may hold records from before it knew their kind.
+        if done < 5 {
             sync::settle_stored(&tx)?;
         }
         tx.execute(
