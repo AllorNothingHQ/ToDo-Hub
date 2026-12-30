@@ -21,10 +21,11 @@ pub use vault::{
 };
 
 /// The migrations in order. Never change one that was released: add the next.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
+    include_str!("../migrations/0004.sql"),
 ];
 
 #[derive(Debug)]
@@ -96,7 +97,7 @@ impl Store {
             tx.pragma_update(None, "user_version", number as i64 + 1)?;
         }
         // A server that was updated may hold vault records from before it knew them.
-        if done < 3 {
+        if done < 4 {
             sync::settle_stored(&tx)?;
         }
         tx.execute(

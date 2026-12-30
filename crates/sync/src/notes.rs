@@ -15,8 +15,8 @@ use jiff::civil::Date;
 use todo_hub_server::{DATABASE, Notes, NotesStatus};
 use todo_hub_store::{Answer, Asked, LineState, Request, Seen, Store, VaultInfo, vault_task_id};
 use todo_hub_vault::{
-    DEFAULT_EXCLUDE, Edit, Outcome, Scan, Scanner, Scope, Task, clean, fingerprint_note,
-    has_note_line, prune_backups, write,
+    DEFAULT_EXCLUDE, Edit, Outcome, Scan, Scanner, Scope, Task, clean, fingerprint,
+    fingerprint_note, has_note_line, prune_backups, write,
 };
 use uuid::Uuid;
 
@@ -36,6 +36,7 @@ const EXCLUDE: &str = "vault_exclude";
 const WRITING: &str = "vault_writing";
 const ID: &str = "vault_id";
 const CLAIM: &str = "vault_claim";
+const SALT: &str = "vault_salt";
 
 /// Shows the person a folder dialog. `None`: nothing was chosen.
 pub type Picker = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -82,10 +83,21 @@ struct Settings {
     writing: bool,
     id: String,
     claim: bool,
+    salt: String,
+}
+
+/// What stands around an equal line, as a fingerprint keyed with a secret of this PC, so that a
+/// server learns nothing from it. Empty for a line that is the only one.
+fn near(task: &Task, salt: &str) -> String {
+    if task.count < 2 {
+        return String::new();
+    }
+    let around = format!("{salt}\0{}\0{}", task.near.0, task.near.1);
+    format!("{:016x}", fingerprint(around.as_bytes()))
 }
 
 /// Each found line, numbered within its note.
-fn seen(tasks: &[Task]) -> Vec<Seen> {
+fn seen(tasks: &[Task], salt: &str) -> Vec<Seen> {
     let mut next: HashMap<&str, u32> = HashMap::new();
     tasks
         .iter()
@@ -100,6 +112,7 @@ fn seen(tasks: &[Task]) -> Vec<Seen> {
                 equal: task.count,
                 ord: *ord,
                 open: task.open,
+                near: near(task, salt),
             }
         })
         .collect()
@@ -150,6 +163,11 @@ impl Keeper {
             id = Uuid::now_v7().to_string();
             store.set_setting(ID, &id).map_err(words)?;
         }
+        let mut salt = get(SALT)?;
+        if salt.is_empty() {
+            salt = Uuid::new_v4().to_string();
+            store.set_setting(SALT, &salt).map_err(words)?;
+        }
         let folder = get(FOLDER)?;
         Ok(Settings {
             folder: (!folder.is_empty()).then(|| PathBuf::from(folder)),
@@ -161,6 +179,7 @@ impl Keeper {
             writing: get(WRITING)? == "1",
             id,
             claim: get(CLAIM)? == "1",
+            salt,
         })
     }
 
@@ -246,15 +265,19 @@ impl Keeper {
             let gone: Vec<String> = missing.intersection(&state.missed).cloned().collect();
             state.missed = missing;
             let mut changed = store
-                .save_scan(&settings.id, settings.claim, &seen(&scan.tasks), &gone)
+                .save_scan(
+                    &settings.id,
+                    settings.claim,
+                    &seen(&scan.tasks, &settings.salt),
+                    &gone,
+                )
                 .map_err(words)?;
             if settings.claim {
                 store.set_setting(CLAIM, "").map_err(words)?;
             }
             let info = VaultInfo {
                 writing: settings.writing,
-                total: unread.len(),
-                unread: unread.clone(),
+                unread: unread.len(),
             };
             changed |= store.set_vault_info(&settings.id, &info).map_err(words)?;
             (changed, self.waiting(&store, &settings.id)?)
@@ -299,7 +322,12 @@ impl Keeper {
         if wrote {
             let after = state.scanner.scan(root, &scope).map_err(words)?;
             lock(&self.store)
-                .save_scan(&settings.id, false, &seen(&after.tasks), &[])
+                .save_scan(
+                    &settings.id,
+                    false,
+                    &seen(&after.tasks, &settings.salt),
+                    &[],
+                )
                 .map_err(words)?;
         }
 
@@ -380,6 +408,9 @@ impl Keeper {
             }
         };
         let mut target = task.target();
+        if near(task, &settings.salt) != request.ask.near {
+            return Ok(Some(Answer::Changed));
+        }
         // As many equal lines as when the person looked, or it is not the same line for sure.
         target.count = request.ask.equal;
         let outcome = write(
@@ -421,7 +452,11 @@ impl Keeper {
                 .map_err(words)?;
         }
         let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
-        let changed = store.save_scan(vault, false, &[], &ids).map_err(words)?;
+        let mut changed = store.save_scan(vault, false, &[], &ids).map_err(words)?;
+        if store.has_vault_info(vault).map_err(words)? {
+            let none = VaultInfo::default();
+            changed |= store.set_vault_info(vault, &none).map_err(words)?;
+        }
         let mut status = lock(&self.status);
         status.notes = 0;
         status.unread.clear();

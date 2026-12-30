@@ -331,3 +331,60 @@ fn changes_show_up_dates_stay_and_an_unreadable_note_loses_nothing() {
     home.keeper.pass();
     assert_eq!(open_count(&store), 0);
 }
+
+#[test]
+fn a_crash_and_then_an_edit_does_not_add_the_note_twice() {
+    let home = Home::new(Pc::new(), &[("n.md", NOTE)]);
+    home.choose(true);
+    let store = home.store();
+    let tap = find(&store, "fix the tap");
+    store
+        .ask_vault(&tap.id, Asked::Note, "once", TODAY)
+        .unwrap();
+    home.keeper.pass();
+    let edited = format!("{}more\r\n", home.note("n.md"));
+    home.set("n.md", &edited);
+    let db = rusqlite::Connection::open(home.pc.folder.path().join("todo-hub.db")).unwrap();
+    db.execute("UPDATE vault_requests SET result = ''", [])
+        .unwrap();
+    db.execute("UPDATE vault_journal SET result = ''", [])
+        .unwrap();
+    drop(db);
+    home.keeper.pass();
+    assert_eq!(home.note("n.md"), edited);
+    assert_eq!(answers(&store), [Some(Answer::Done)]);
+}
+
+#[test]
+fn equal_lines_that_moved_are_refused_and_stopping_clears_what_was_said() {
+    let home = Home::new(Pc::new(), &[("n.md", "- [ ] call\n- [ ] x\n- [ ] call\n")]);
+    fs::write(home.vault.path().join("odd.md"), b"\xff").unwrap();
+    home.choose(true);
+    let store = home.store();
+    let second = store
+        .vault_tasks()
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.text == "call")
+        .nth(1)
+        .unwrap();
+    store.ask_vault(&second.id, Asked::Tick, "", TODAY).unwrap();
+    home.set("n.md", "- [ ] x\n- [ ] call\n- [ ] call\n");
+    home.keeper.pass();
+    assert_eq!(home.note("n.md"), "- [ ] x\n- [ ] call\n- [ ] call\n");
+    assert_eq!(answers(&store), [Some(Answer::Changed)]);
+
+    // Only how many notes were not read is synced, never their names.
+    let (request, _) = store.sync_request().unwrap();
+    assert!(
+        request
+            .changes
+            .iter()
+            .all(|r| !r.value.to_string().contains("odd.md"))
+    );
+    assert_eq!(store.vaults().unwrap().values().next().unwrap().unread, 1);
+    home.keeper.forget().unwrap();
+    home.keeper.pass();
+    let info = store.vaults().unwrap().into_values().next().unwrap();
+    assert_eq!((info.unread, info.writing), (0, false));
+}

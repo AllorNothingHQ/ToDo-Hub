@@ -89,7 +89,8 @@ fn column(entity: &str, field: &str) -> Option<(&'static str, &'static str, Kind
         ("withdrawn_at", NumberOrNull),
     ];
     const VAULTS: [(&str, Kind); 2] = [("writing", Number), ("unread", Text)];
-    const VAULT_TASKS: [(&str, Kind); 12] = [
+    const VAULT_TASKS: [(&str, Kind); 13] = [
+        ("near", Text),
         ("vault", Text),
         ("note", Text),
         ("heading", Text),

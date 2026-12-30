@@ -13,8 +13,6 @@ use crate::{Result, Store, now_ms, write};
 
 /// The most characters of a task or heading that are kept. A longer line is shown cut.
 const LINE_LIMIT: usize = 2000;
-/// The most unread notes that are listed.
-const UNREAD_LIMIT: usize = 100;
 
 /// A task is its note, heading, text and position among equal lines.
 pub fn vault_task_id(note: &str, heading: &str, text: &str, position: u32) -> String {
@@ -53,6 +51,8 @@ pub struct Seen {
     /// The order in its note.
     pub ord: u32,
     pub open: bool,
+    /// For equal lines: a keyed fingerprint of the lines around it.
+    pub near: String,
 }
 
 /// What ToDo-Hub keeps about a vault task that is not in the note.
@@ -74,6 +74,7 @@ pub struct VaultTask {
     pub text: String,
     pub ord: i64,
     pub equal: u32,
+    pub near: String,
     pub state: LineState,
     pub done_at: Option<i64>,
     pub meta: VaultMeta,
@@ -99,6 +100,9 @@ pub struct Ask {
     pub date: String,
     /// How many equal lines there were when the person saw the task.
     pub equal: u32,
+    /// And what stood around it, if there were several.
+    #[serde(default)]
+    pub near: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,10 +154,8 @@ pub struct Request {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultInfo {
     pub writing: bool,
-    /// Notes that could not be read, each with why. Only the first hundred are kept.
-    pub unread: Vec<(String, String)>,
-    /// How many there are.
-    pub total: usize,
+    /// How many notes could not be read. Their names stay on the PC.
+    pub unread: usize,
 }
 
 fn cut(text: &str) -> String {
@@ -165,7 +167,7 @@ fn text(value: impl Into<String>) -> Value {
 }
 
 const TASK: &str = "id, vault, note, heading, text, ord, equal, state, done_at, due_date, \
-                    priority, tags, starred";
+                    priority, tags, starred, near";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<VaultTask> {
     let state: String = row.get(7)?;
@@ -179,6 +181,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<VaultTask> {
         text: row.get(4)?,
         ord: row.get(5)?,
         equal: u32::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
+        near: row.get(13)?,
         state: match state.as_str() {
             "open" => LineState::Open,
             "done" => LineState::Done,
@@ -262,6 +265,7 @@ impl Store {
                     && row.text == words
                     && row.ord == i64::from(line.ord)
                     && row.equal == line.equal
+                    && row.near == line.near
             }) {
                 continue;
             }
@@ -272,6 +276,7 @@ impl Store {
                 ("text", text(words)),
                 ("ord", Value::Integer(line.ord.into())),
                 ("equal", Value::Integer(line.equal.into())),
+                ("near", text(&line.near)),
                 ("state", text(state.word())),
             ];
             if line.open {
@@ -348,6 +353,7 @@ impl Store {
             words: words.to_owned(),
             date: date.to_string(),
             equal: found.equal,
+            near: found.near,
         };
         let json = serde_json::to_string(&ask).map_err(|_| crate::Error::BadRecord)?;
         let id = Uuid::now_v7().to_string();
@@ -468,22 +474,22 @@ impl Store {
             .optional()?)
     }
 
+    /// Whether this PC's vault has said anything yet.
+    pub fn has_vault_info(&self, vault: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM vaults WHERE id = ?1)",
+            [vault],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn set_vault_info(&self, vault: &str, info: &VaultInfo) -> Result<bool> {
         let tx = self.transaction()?;
         let lines = || tx.query_row("SELECT IFNULL(MAX(seq), 0) FROM changes", [], |r| r.get(0));
         let before: i64 = lines()?;
-        // Short enough for one synced value, whatever the vault holds.
-        let first: Vec<(String, &String)> = info
-            .unread
-            .iter()
-            .take(UNREAD_LIMIT)
-            .map(|(path, why)| (path.chars().take(300).collect(), why))
-            .collect();
-        let unread =
-            serde_json::to_string(&(info.total, first)).map_err(|_| crate::Error::BadRecord)?;
         let fields = [
             ("writing", Value::Integer(info.writing.into())),
-            ("unread", text(unread)),
+            ("unread", text(info.unread.to_string())),
         ];
         write(&tx, &self.device, "vaults", vault, &fields)?;
         let changed = lines()? != before;
@@ -496,11 +502,9 @@ impl Store {
         let mut query = self.db.prepare("SELECT id, writing, unread FROM vaults")?;
         let rows = query.query_map([], |row| {
             let unread: String = row.get(2)?;
-            let (total, unread) = serde_json::from_str(&unread).unwrap_or_default();
             let info = VaultInfo {
                 writing: row.get::<_, i64>(1)? != 0,
-                unread,
-                total,
+                unread: unread.parse().unwrap_or(0),
             };
             Ok((row.get(0)?, info))
         })?;

@@ -479,6 +479,7 @@ fn a_link_out_of_the_vault_is_neither_read_nor_written() {
         text: "one".into(),
         position: 0,
         count: 1,
+        near: None,
     };
     assert_eq!(vault.write(&through, &Edit::Tick), Outcome::Changed);
     assert_eq!(
@@ -505,6 +506,7 @@ fn large_and_other_encodings_are_reported_and_left_alone() {
         text: "caf".into(),
         position: 0,
         count: 1,
+        near: None,
     };
     let was = vault.everything();
     assert!(matches!(
@@ -627,4 +629,113 @@ fn a_write_that_does_not_happen_leaves_no_copy() {
             .count(),
         0
     );
+}
+
+/// Equal lines look the same; what stands around them tells them apart.
+#[test]
+fn an_equal_line_that_moved_into_its_place_is_not_written() {
+    let vault = Vault::new(&[("n.md", "- [ ] call\n- [ ] x\n- [ ] call\n")]);
+    let second = target(&vault.scan(), "call", 1);
+    vault.set("n.md", b"- [ ] x\n- [ ] call\n- [ ] call\n");
+    assert_eq!(vault.write(&second, &Edit::Tick), Outcome::Changed);
+    assert_eq!(vault.get("n.md"), b"- [ ] x\n- [ ] call\n- [ ] call\n");
+}
+
+#[test]
+fn a_half_saved_note_is_judged_only_once_it_is_left_alone() {
+    let vault = Vault::new(&[("n.md", "- [ ] one\n")]);
+    let one = target(&vault.scan(), "one", 0);
+    vault.set("n.md", b"- [ ] on");
+    let backups = vault.data.path().join("backups");
+    let hour = Duration::from_secs(3600);
+    let go = |quiet| {
+        write(
+            vault.root(),
+            &Scope::default(),
+            &one,
+            &Edit::Tick,
+            &backups,
+            quiet,
+            |_, _| true,
+        )
+    };
+    assert_eq!(go(hour), Outcome::Busy);
+    assert_eq!(go(Duration::ZERO), Outcome::Changed);
+}
+
+/// Whatever the note looks like, a write is refused or changes exactly what it says.
+#[test]
+fn any_mix_of_awkward_lines_is_refused_or_changed_exactly() {
+    const PARTS: [&str; 16] = [
+        "- [ ] a",
+        "  - [ ] a",
+        "\t- [ ] b",
+        "> - [ ] q",
+        "10. [ ] n",
+        "",
+        "  more",
+        "lazy",
+        "    deep",
+        "```",
+        "# H",
+        "- plain",
+        "    - child",
+        "<!--",
+        "---",
+        "> quoted",
+    ];
+    let note = "N";
+    let mut done = 0;
+    for seed in 0..1500u32 {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(7);
+        let mut next = |n: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state % n) as usize
+        };
+        let eol = ["\n", "\r\n"][next(2)];
+        let lines: Vec<&str> = (0..next(6) + 1).map(|_| PARTS[next(16)]).collect();
+        let bom = ["", "\u{feff}"][next(2)];
+        let end = ["", eol][next(2)];
+        let old = format!("{bom}{}{end}", lines.join(eol));
+        let vault = Vault::new(&[("n.md", &old)]);
+        for task in vault.scan().into_iter().filter(|t| t.open).take(2) {
+            for edit in [Edit::Tick, Edit::Note(note.into())] {
+                vault.set("n.md", old.as_bytes());
+                let outcome = vault.write(&task.target(), &edit);
+                let new = String::from_utf8(vault.get("n.md")).unwrap();
+                if outcome != Outcome::Done {
+                    assert_eq!(new, old, "{old:?}");
+                    continue;
+                }
+                done += 1;
+                let same = old
+                    .bytes()
+                    .zip(new.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                match edit {
+                    Edit::Tick => {
+                        assert_eq!(new.len(), old.len(), "{old:?}");
+                        assert_eq!(new[same + 1..], old[same + 1..], "{old:?}");
+                        assert_eq!(&new[same..same + 1], "x", "{old:?}");
+                    }
+                    Edit::Note(_) => {
+                        let added = new.len() - old.len();
+                        let point = (0..=old.len()).any(|p| {
+                            old.is_char_boundary(p)
+                                && new.starts_with(&old[..p])
+                                && new.ends_with(&old[p..])
+                                && new.get(p..p + added).is_some_and(|s| {
+                                    s.matches("- N").count() == 1 && s.matches('\n').count() == 1
+                                })
+                        });
+                        assert!(point, "{old:?} {new:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(done > 500, "{done}");
 }

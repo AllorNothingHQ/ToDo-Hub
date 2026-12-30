@@ -21,6 +21,8 @@ pub struct Task {
     /// How many equal lines there are.
     pub count: u32,
     pub open: bool,
+    /// The texts of the task lines before and after it in the note.
+    pub near: (String, String),
 }
 
 impl Task {
@@ -31,6 +33,7 @@ impl Task {
             text: self.text.clone(),
             position: self.position,
             count: self.count,
+            near: (self.count > 1).then(|| self.near.clone()),
         }
     }
 }
@@ -106,6 +109,7 @@ pub(crate) fn find(note: &str, content: &str) -> Vec<Found> {
                         position: *position,
                         count: 0,
                         open: !ticked,
+                        near: Default::default(),
                     },
                     at: range.start,
                 });
@@ -114,7 +118,13 @@ pub(crate) fn find(note: &str, content: &str) -> Vec<Found> {
             _ => {}
         }
     }
-    for item in &mut found {
+    let texts: Vec<String> = found.iter().map(|f| f.task.text.clone()).collect();
+    for (i, item) in found.iter_mut().enumerate() {
+        let before = i.checked_sub(1).and_then(|j| texts.get(j));
+        item.task.near = (
+            before.cloned().unwrap_or_default(),
+            texts.get(i + 1).cloned().unwrap_or_default(),
+        );
         item.task.count = seen[&(item.task.heading.clone(), item.task.text.clone())];
     }
     found

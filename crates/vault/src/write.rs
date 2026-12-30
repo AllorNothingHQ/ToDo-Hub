@@ -21,6 +21,8 @@ pub struct Target {
     pub text: String,
     pub position: u32,
     pub count: u32,
+    /// For equal lines: the task lines around it, which must still be there.
+    pub near: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +94,7 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
                 && f.task.position == target.position
         })
         .filter(|f| f.task.count == target.count)
+        .filter(|f| target.near.as_ref().is_none_or(|near| *near == f.task.near))
         .ok_or(Outcome::Changed)?;
     // The number of the line a note adds.
     let mut added = 0;
@@ -133,6 +136,24 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
         Edit::Note(_) => lines(&new) == lines(old) + 1,
     };
     if tasks_in(note, &new) != expected || !size_fits {
+        return Err(Outcome::Refused(Why::NoPlace));
+    }
+    // Byte for byte: one `x` in the box, or one inserted run and nothing else.
+    let same = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let exact = match edit {
+        Edit::Tick => {
+            same == line.at + 1 && old.as_bytes()[same + 1..] == new.as_bytes()[same + 1..]
+        }
+        Edit::Note(_) => new
+            .len()
+            .checked_sub(old.len())
+            .is_some_and(|added| old.as_bytes()[same..] == new.as_bytes()[same + added..]),
+    };
+    if !exact {
         return Err(Outcome::Refused(Why::NoPlace));
     }
     // Every line stays where it was in the lists, and none ends up under the new note.

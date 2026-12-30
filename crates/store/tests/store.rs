@@ -239,32 +239,3 @@ fn a_database_from_before_the_vault_opens_without_loss() {
     assert_eq!(vault.len(), 1);
     assert_eq!(vault[0].text, "from the pc");
 }
-
-/// One value over the limit would stop all sync, own to-dos included.
-#[test]
-fn a_long_list_of_unread_notes_still_syncs() {
-    let folder = tempfile::tempdir().unwrap();
-    let store = Store::open(&folder.path().join("a.db")).unwrap();
-    let unread = (0..5000)
-        .map(|n| {
-            (
-                format!("{}/{n}.md", "x".repeat(500)),
-                "only in the cloud".into(),
-            )
-        })
-        .collect();
-    let info = todo_hub_store::VaultInfo {
-        writing: true,
-        unread,
-        total: 5000,
-    };
-    store.set_vault_info("pc", &info).unwrap();
-    let (request, _) = store.sync_request().unwrap();
-    assert!(
-        request
-            .changes
-            .iter()
-            .all(|r| r.value.to_string().len() < 100_000)
-    );
-    assert_eq!(store.vaults().unwrap()["pc"].total, 5000);
-}

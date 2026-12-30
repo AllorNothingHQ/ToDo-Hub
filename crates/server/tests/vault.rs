@@ -16,6 +16,7 @@ fn line(note: &str, text: &str, ord: u32) -> Seen {
         equal: 1,
         ord,
         open: true,
+        near: String::new(),
     }
 }
 
@@ -28,11 +29,7 @@ fn filled(site: &Site, writing: bool) -> Store {
         line("Travel/Trip.md", "book the cabin", 1),
     ];
     store.save_scan("pc", false, &lines, &[]).unwrap();
-    let info = VaultInfo {
-        writing,
-        unread: vec![("Home/Big.md".into(), "too large".into())],
-        total: 1,
-    };
+    let info = VaultInfo { writing, unread: 1 };
     store.set_vault_info("pc", &info).unwrap();
     store
 }
@@ -48,7 +45,7 @@ async fn note_text_is_text_and_only_dated_or_starred_tasks_reach_today() {
     let page = owner.get("/vault").await.body;
     assert!(page.contains("&lt;img src=x") && !page.contains("<img src=x"));
     assert!(page.contains("3 open tasks in 2 notes"));
-    assert!(page.contains("Home/Big.md"));
+    assert!(page.contains("1 note could not be read"));
     let found = owner.get("/vault?q=cabin").await.body;
     assert!(found.contains("book the cabin") && !found.contains("measure the wall"));
     let home = owner.get("/vault?section=Home").await.body;

@@ -22,11 +22,13 @@ Only the Windows app has a `Keeper`. A server never sees a vault.
 
 | Entity | Fields | Written by |
 |---|---|---|
-| `vault_tasks` | `vault`, `note`, `heading`, `text`, `ord`, `equal`, `state`, `done_at` | The PC |
+| `vault_tasks` | `vault`, `note`, `heading`, `text`, `ord`, `equal`, `near`, `state`, `done_at` | The PC |
 | `vault_tasks` | `due_date`, `priority`, `tags`, `starred` | A person, on any screen |
 | `vault_requests` | `ask` (task, kind, words, date, how many equal lines there were) | A person |
 | `vault_requests` | `result`: `done`, `changed`, `failed`, `off`, `cancelled` | The PC (`cancelled`: a person) |
-| `vaults` | `writing`, `unread` | The PC |
+| `vaults` | `writing`, `unread` (a count; the names stay on the PC) | The PC |
+
+`near` is set for equal lines only: a fingerprint of the task lines before and after, keyed with a secret of the PC. A request carries it back, and a line whose neighbours changed is "changed".
 
 The vault folder, the folder lists and the writing switch are settings of the PC and are never synced.
 
@@ -60,6 +62,6 @@ The journal makes a request happen once: after a crash between steps 8 and the a
 ## Limits
 
 - A program that replaces a note by renaming over it in the instant between the last comparison and the rename would be overwritten. The old version from step 5 is from just before.
-- Equal lines under one heading are told apart by position only. If one is removed and another like it added before the PC acts, the count is the same and the one now at that position is changed.
+- Equal lines are told apart by position and by the task lines around them. Two that also have the same neighbours cannot be told apart, and either may be the one changed.
 - Replacing a file gives it a new creation time and drops alternate data streams.
 - Renaming a note or heading, or editing a task's text, makes a new task: its date and tags do not move along.

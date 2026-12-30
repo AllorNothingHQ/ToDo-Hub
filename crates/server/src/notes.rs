@@ -271,9 +271,13 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
             _ => groups.push(vec![item]),
         }
     }
-    let writing_off = !vaults.is_empty() && vaults.values().all(|v| !v.writing);
-    let unread: Vec<&(String, String)> = vaults.values().flat_map(|v| &v.unread).collect();
-    let unread_total: usize = vaults.values().map(|v| v.total).sum();
+    let writing_off = !open.is_empty() && vaults.values().all(|v| !v.writing);
+    // Names are known only on the PC that has the vault.
+    let unread: &[(String, String)] = status.as_ref().map_or(&[], |s| &s.unread);
+    let unread_total: usize = match &status {
+        Some(_) => unread.len(),
+        None => vaults.values().map(|v| v.unread).sum(),
+    };
     let main = html! {
         div.top {
             h1 { "Vault" }
@@ -291,19 +295,21 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
                 @else { "It is switched on under Settings in the app on the PC." }
             }
         }
-        @if !unread.is_empty() {
+        @if unread_total > 0 {
             details.group {
                 summary { (count(unread_total, "note")) " could not be read" }
-                ul.panel {
-                    @for (path, why) in &unread {
-                        li.row { div.body { div.title { (path) } div.meta { span { (why) } } } }
-                    }
-                    @if unread_total > unread.len() {
-                        li.row { div.body { "And " (unread_total - unread.len()) " more." } }
+                @if unread.is_empty() {
+                    p.muted { "The app on the PC lists them." }
+                } @else {
+                    ul.panel {
+                        @for (path, why) in unread {
+                            li.row { div.body { div.title { (path) } div.meta { span { (why) } } } }
+                        }
                     }
                 }
             }
         }
+
         @if !open.is_empty() {
             form.filters.find method="get" action="/vault" {
                 input type="search" name="q" value=(find.q) aria-label="Search vault tasks" placeholder="Search tasks";
