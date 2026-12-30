@@ -14,7 +14,9 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     echo "$target" > /target-name
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=todo-hub-target-$TARGETARCH,target=/src/target \
@@ -25,10 +27,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp "target/$target/release/todo-hub" /todo-hub
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-COPY --from=build /todo-hub /usr/local/bin/todo-hub
-COPY --chmod=755 deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
-ENV TODOHUB_ADDR=0.0.0.0:20190 PUID=99 PGID=100
+COPY --from=build /todo-hub /usr/local/lib/todo-hub/todo-hub
+COPY --chmod=755 deploy/todo-hub.sh /usr/local/bin/todo-hub
+ENV TODOHUB_ADDR=0.0.0.0:20190 TODOHUB_DATA_DIR=/data AUTH_USERNAME=admin PUID=99 PGID=100
 VOLUME /data
 EXPOSE 20190
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["todo-hub", "healthcheck"]
-ENTRYPOINT ["entrypoint.sh"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/usr/local/lib/todo-hub/todo-hub", "healthcheck"]
+ENTRYPOINT ["todo-hub"]

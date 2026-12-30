@@ -29,6 +29,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # Every shared sign-in case, also those of the parts this app does not use.
+      - run: cargo test -p aon-signin --all-features --locked
 
   image:
     strategy:
@@ -50,5 +52,17 @@ jobs:
           test "$(docker inspect -f '{{.Architecture}}' todo-hub:dev)" = "${{ matrix.arch }}"
           test "$(curl -fsS http://127.0.0.1:20190/healthz)" = ok
           test "$(docker exec todo-hub-dev stat -c %u /proc/1)" = 99
+      - name: Data survives a new container, and reset-password works
+        run: |
+          set -eu
+          code() { docker compose logs todo-hub | grep -o 'setup code [0-9A-Z-]*' | tail -1 | cut -d' ' -f3; }
+          post() { curl -fsS -o /dev/null -b jar -c jar -H 'Origin: http://127.0.0.1:20190' "$@"; }
+          password=$(openssl rand -hex 16)
+          post -d "code=$(code)" -d "password=$password" -d "repeat=$password" http://127.0.0.1:20190/setup
+          post -d 'text=survives the rebuild' http://127.0.0.1:20190/tasks
+          docker compose up -d --force-recreate --wait --wait-timeout 60
+          curl -fsS -b jar http://127.0.0.1:20190/lists | grep -q 'survives the rebuild'
+          docker exec todo-hub-dev todo-hub reset-password
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:20190/login)" = http://127.0.0.1:20190/setup
       - if: failure()
         run: docker compose logs

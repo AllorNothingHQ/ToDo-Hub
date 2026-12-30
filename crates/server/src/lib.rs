@@ -1,21 +1,256 @@
 //! The ToDo-Hub web server.
 
-use std::net::SocketAddr;
+mod actions;
+mod auth;
+mod pages;
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
+use aon_signin::{Limiter, Proxies, SetupCode};
 use axum::Router;
-use axum::routing::get;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{from_fn, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use todo_hub_store::Store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 
 /// This computer only. The container opens the port to the network itself.
 const DEFAULT_ADDRESS: &str = "127.0.0.1:20190";
+const DEFAULT_USERNAME: &str = "admin";
 const HEALTHCHECK_LIMIT: Duration = Duration::from_secs(3);
+/// Password hashes computed at the same time; each takes 19 MB.
+const HASHES_AT_ONCE: usize = 2;
+const DATABASE: &str = "todo-hub.db";
 
-/// Builds every route the server answers.
-pub fn router() -> Router {
-    Router::new().route("/healthz", get(|| async { "ok" }))
+/// The settings that come from the environment.
+#[derive(Default)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    pub auth_username: String,
+    pub trusted_proxies: String,
+    pub cors_origins: String,
+}
+
+impl Config {
+    pub fn from_env() -> anyhow::Result<Self> {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let data_dir = var("TODOHUB_DATA_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                if cfg!(windows) {
+                    Some(PathBuf::from(var("LOCALAPPDATA")?).join("ToDo-Hub"))
+                } else {
+                    let base = var("XDG_DATA_HOME")
+                        .map(PathBuf::from)
+                        .or_else(|| Some(PathBuf::from(var("HOME")?).join(".local/share")))?;
+                    Some(base.join("todo-hub"))
+                }
+            })
+            .context("set TODOHUB_DATA_DIR to the folder for your data")?;
+        Ok(Self {
+            data_dir,
+            auth_username: var("AUTH_USERNAME")
+                .map(|name| name.trim().to_owned())
+                .unwrap_or_else(|| DEFAULT_USERNAME.to_owned()),
+            trusted_proxies: var("TRUSTED_PROXIES").unwrap_or_default(),
+            cors_origins: var("CORS_ORIGINS").unwrap_or_default(),
+        })
+    }
+}
+
+/// What every request shares.
+pub struct App {
+    store: Mutex<Store>,
+    setup: SetupCode,
+    limiter: Limiter,
+    proxies: Proxies,
+    cors_origins: Vec<String>,
+    auth_username: String,
+    hashing: Arc<Semaphore>,
+}
+
+impl App {
+    /// Opens the database and, while nobody has claimed it, makes a setup code. `announce` gets
+    /// each new code; it is the only way to read one.
+    pub fn open(
+        config: Config,
+        announce: impl Fn(&str) + Send + Sync + 'static,
+    ) -> anyhow::Result<Arc<Self>> {
+        let store = open_store(&config.data_dir)?;
+        store.ensure_first_user(&config.auth_username)?;
+        let (proxies, bad) = Proxies::parse(&config.trusted_proxies);
+        if !bad.is_empty() {
+            tracing::warn!(?bad, "TRUSTED_PROXIES: not an address or network");
+        }
+        let cors_origins = config
+            .cors_origins
+            .split(',')
+            .map(|origin| origin.trim().to_owned())
+            .filter(|origin| !origin.is_empty())
+            .collect();
+        let app = Arc::new(Self {
+            store: Mutex::new(store),
+            setup: SetupCode::new(announce),
+            limiter: Limiter::new(),
+            proxies,
+            cors_origins,
+            auth_username: config.auth_username,
+            hashing: Arc::new(Semaphore::new(HASHES_AT_ONCE)),
+        });
+        app.ensure_setup_code()?;
+        Ok(app)
+    }
+
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// While the account has no password, a setup code is waiting. Read from the database every
+    /// time, because `reset-password` runs in another process.
+    fn ensure_setup_code(&self) -> anyhow::Result<bool> {
+        let unclaimed = self.store().unclaimed_user(&self.auth_username)?.is_some();
+        if unclaimed {
+            self.setup.ensure();
+        }
+        Ok(unclaimed)
+    }
+}
+
+fn open_store(folder: &std::path::Path) -> anyhow::Result<Store> {
+    std::fs::create_dir_all(folder)
+        .with_context(|| format!("cannot create {}", folder.display()))?;
+    let path = folder.join(DATABASE);
+    Store::open(&path).with_context(|| format!("cannot open {}", path.display()))
+}
+
+/// Clears the password, so that the running server shows a new setup code.
+pub fn reset_password(config: &Config) -> anyhow::Result<()> {
+    ensure!(
+        config.data_dir.join(DATABASE).is_file(),
+        "no database in {}",
+        config.data_dir.display()
+    );
+    let store = open_store(&config.data_dir)?;
+    match store.unclaim(&config.auth_username)? {
+        Some(name) => println!(
+            "Password cleared for {name:?} and all its sessions ended. The server log shows a new setup code."
+        ),
+        None => println!("There is no account yet."),
+    }
+    Ok(())
+}
+
+/// The time zone from Settings, or else the computer's.
+fn time_zone(store: &Store) -> anyhow::Result<TimeZone> {
+    Ok(store
+        .setting("timezone")?
+        .and_then(|name| TimeZone::get(&name).ok())
+        .unwrap_or_else(TimeZone::system))
+}
+
+fn date_in(zone: &TimeZone, milliseconds: i64) -> Date {
+    jiff::Timestamp::from_millisecond(milliseconds)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned(zone.clone())
+        .date()
+}
+
+fn today(zone: &TimeZone) -> Date {
+    date_in(zone, jiff::Timestamp::now().as_millisecond())
+}
+
+/// An unexpected failure: the log has the cause, the visitor does not.
+struct Failure(anyhow::Error);
+
+impl<E: Into<anyhow::Error>> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(error.into())
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        tracing::error!(error = %format!("{:#}", self.0), "request failed");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong. The server log says what.",
+        )
+            .into_response()
+    }
+}
+
+fn asset(kind: &'static str, content: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(kind)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        content,
+    )
+        .into_response()
+}
+
+/// Builds every route the server answers. Serve it with the peer address:
+/// `into_make_service_with_connect_info::<SocketAddr>()`.
+pub fn router(app: Arc<App>) -> Router {
+    // Everything added here needs a sign-in.
+    let signed_in = Router::new()
+        .route("/", get(pages::today_page))
+        .route("/upcoming", get(pages::upcoming_page))
+        .route("/lists", get(pages::inbox_page).post(actions::add_list))
+        .route(
+            "/lists/{id}",
+            get(pages::list_page).post(actions::rename_list),
+        )
+        .route("/lists/{id}/delete", post(actions::delete_list))
+        .route("/tags/{tag}", get(pages::tag_page))
+        .route("/tasks", post(actions::add_task))
+        .route(
+            "/tasks/{id}",
+            get(pages::task_page).post(actions::edit_task),
+        )
+        .route("/tasks/{id}/done", post(actions::set_done))
+        .route("/tasks/{id}/delete", post(actions::delete_task))
+        .route(
+            "/settings",
+            get(pages::settings_page).post(actions::save_settings),
+        )
+        .route("/settings/password", post(auth::change_password))
+        .route_layer(from_fn_with_state(app.clone(), auth::require_user));
+
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route(
+            "/app.css",
+            get(|| async { asset("text/css; charset=utf-8", include_str!("../assets/app.css")) }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../assets/app.js"),
+                )
+            }),
+        )
+        .route("/setup", get(auth::setup_page).post(auth::claim))
+        .route("/login", get(auth::login_page).post(auth::sign_in))
+        .route("/logout", post(auth::sign_out))
+        .merge(signed_in)
+        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(from_fn_with_state(app.clone(), auth::guard))
+        .layer(from_fn(auth::security_headers))
+        .with_state(app)
 }
 
 /// The address to listen on, from `TODOHUB_ADDR`.
@@ -33,8 +268,8 @@ pub fn address_from_env() -> anyhow::Result<SocketAddr> {
 pub async fn healthcheck(mut address: SocketAddr) -> anyhow::Result<()> {
     if address.ip().is_unspecified() {
         address.set_ip(match address {
-            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
-            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
         });
     }
     let Ok(result) = tokio::time::timeout(HEALTHCHECK_LIMIT, ask_health(address)).await else {

@@ -15,6 +15,12 @@ name = "todo-hub"
 path = "src/main.rs"
 
 [dependencies]
+aon-signin = { path = "../aon-signin" }
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+maud = { version = "0.28", features = ["axum"] }
+serde = { version = "1", features = ["derive"] }
+todo-hub-core = { path = "../core" }
+todo-hub-store = { path = "../store" }
 anyhow = "1"
 axum = "0.8"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
@@ -24,3 +30,4 @@ tracing-subscriber = "0.3"
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+tempfile = "3"

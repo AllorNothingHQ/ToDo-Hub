@@ -1,0 +1,164 @@
+//! A small browser for the tests: it keeps the cookie and posts like a browser on a LAN address.
+// Each test file uses its own part of this.
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use todo_hub_server::{App, Config};
+use tower::ServiceExt;
+
+pub const HOST: &str = "todo.test:20190";
+pub const LAN: &str = "192.168.0.20:50000";
+pub const PASSWORD: &str = "invented test words";
+
+pub struct Answer {
+    pub status: StatusCode,
+    pub body: String,
+    pub headers: axum::http::HeaderMap,
+}
+
+impl Answer {
+    pub fn location(&self) -> &str {
+        self.headers
+            .get(header::LOCATION)
+            .map_or("", |value| value.to_str().unwrap())
+    }
+}
+
+pub struct Site {
+    pub folder: tempfile::TempDir,
+    pub app: Arc<App>,
+    pub router: Router,
+    codes: Arc<Mutex<Vec<String>>>,
+}
+
+impl Site {
+    pub fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let codes = Arc::new(Mutex::new(Vec::new()));
+        let seen = codes.clone();
+        let config = Config {
+            data_dir: PathBuf::from(folder.path()),
+            auth_username: "sample".into(),
+            ..Config::default()
+        };
+        let app = App::open(config, move |code| {
+            seen.lock().unwrap().push(code.to_owned())
+        })
+        .unwrap();
+        Self {
+            router: todo_hub_server::router(app.clone()),
+            folder,
+            app,
+            codes,
+        }
+    }
+
+    pub fn code(&self) -> String {
+        self.codes
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a setup code")
+            .clone()
+    }
+
+    pub fn visitor(&self) -> Visitor<'_> {
+        Visitor {
+            site: self,
+            cookie: String::new(),
+            peer: LAN,
+        }
+    }
+
+    /// A visitor who has claimed the account.
+    pub async fn claimed(&self) -> Visitor<'_> {
+        let mut visitor = self.visitor();
+        let code = self.code();
+        let answer = visitor
+            .post(
+                "/setup",
+                &[
+                    ("code", &code),
+                    ("password", PASSWORD),
+                    ("repeat", PASSWORD),
+                ],
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+        visitor
+    }
+}
+
+pub struct Visitor<'a> {
+    site: &'a Site,
+    pub cookie: String,
+    pub peer: &'static str,
+}
+
+pub fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Visitor<'_> {
+    pub async fn send(&mut self, request: axum::http::request::Builder, body: String) -> Answer {
+        let peer: SocketAddr = self.peer.parse().unwrap();
+        let mut request = request
+            .header(header::HOST, HOST)
+            .extension(ConnectInfo(peer));
+        if !self.cookie.is_empty() {
+            request = request.header(header::COOKIE, &self.cookie);
+        }
+        let answer = self
+            .site
+            .router
+            .clone()
+            .oneshot(request.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        if let Some(cookie) = answer.headers().get(header::SET_COOKIE) {
+            let pair = cookie.to_str().unwrap().split(';').next().unwrap();
+            self.cookie = if pair.ends_with('=') {
+                String::new()
+            } else {
+                pair.to_owned()
+            };
+        }
+        let status = answer.status();
+        let headers = answer.headers().clone();
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        Answer {
+            status,
+            headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    pub async fn get(&mut self, path: &str) -> Answer {
+        self.send(Request::get(path), String::new()).await
+    }
+
+    pub async fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Answer {
+        let body = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let request = Request::post(path)
+            .header(header::ORIGIN, format!("http://{HOST}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.send(request, body).await
+    }
+}

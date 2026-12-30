@@ -2,7 +2,7 @@
 
 Read this before you change a screen. If a change needs something this file does not cover, add the rule here first, then build it.
 
-Status: draft. The mockups in `docs/mockups/index.html` follow these rules and wait for approval.
+Status: approved 2026-12-30. The mockups in `docs/mockups/index.html` follow these rules.
 
 ## Reference
 
@@ -63,6 +63,15 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 - Month cells show up to three items, then "2 more". Today has a filled blue number.
 - Tasks have a small square outline, appointments a color bar.
 - On a phone the month shows dots, and the chosen day is listed below.
+
+## Forms and messages
+
+- Fields stand in one column in a panel, each with its label above it. Date and time, and the two repeat fields, sit side by side, stacked on a phone.
+- A message is a box above what it is about: blue for done, red for what went wrong.
+- Something used now and then (add on Upcoming and Lists, new list, rename, done to-dos) is closed until its button or title is opened.
+- A list page starts with all lists as chips, the current one filled, because a phone has no sidebar lists.
+- A button that deletes has red text and asks first.
+- Sign-in and first login are one narrow column without the sidebar.
 
 ## Windows widget
 

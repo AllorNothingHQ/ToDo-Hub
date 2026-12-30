@@ -1,0 +1,546 @@
+//! The pages. maud escapes everything that is not written here.
+
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use maud::{DOCTYPE, Html, html};
+use serde::Deserialize;
+use todo_hub_core::{Priority, Unit, due_words, long_day_words, short_day_words};
+use todo_hub_store::{List, Task, User};
+
+use crate::actions::local_path;
+use crate::auth::Session;
+use crate::{App, Failure, date_in, time_zone, today};
+
+/// Ticked to-dos shown under a list, at most.
+const DONE_SHOWN: usize = 30;
+/// Ticked to-dos read from the database.
+const DONE_READ: u32 = 500;
+
+/// What every signed-in page needs.
+struct View {
+    lists: Vec<List>,
+    open: Vec<Task>,
+    done: Vec<Task>,
+    zone: TimeZone,
+    today: Date,
+    theme: String,
+    /// The path of the page, where its forms come back to.
+    path: String,
+}
+
+impl View {
+    fn load(app: &App, path: impl Into<String>) -> anyhow::Result<Self> {
+        let store = app.store();
+        let zone = time_zone(&store)?;
+        Ok(Self {
+            lists: store.lists()?,
+            open: store.open_tasks()?,
+            done: store.done_tasks(DONE_READ)?,
+            today: today(&zone),
+            zone,
+            theme: store.setting("theme")?.unwrap_or_default(),
+            path: path.into(),
+        })
+    }
+
+    fn list_name(&self, id: Option<&str>) -> &str {
+        self.lists
+            .iter()
+            .find(|list| Some(list.id.as_str()) == id)
+            .map_or("Inbox", |list| &list.name)
+    }
+}
+
+/// Keeps a path segment a path segment.
+fn segment(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn document(title: &str, theme: &str, body: Html) -> Html {
+    html! {
+        (DOCTYPE)
+        html lang="en" data-theme=[Some(theme).filter(|t| !t.is_empty())] {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { (title) " · ToDo-Hub" }
+                link rel="stylesheet" href="/app.css";
+                script src="/app.js" defer {}
+            }
+            body { (body) }
+        }
+    }
+}
+
+fn brand() -> Html {
+    html! {
+        a.brand href="/" {
+            svg viewBox="0 0 18 18" aria-hidden="true" {
+                rect x="1" y="1" width="16" height="16" rx="4" fill="var(--accent)" {}
+                path d="M5 9.2l2.8 2.8L13 6.5" fill="none" stroke="var(--accent-text)" stroke-width="2" {}
+            }
+            "ToDo-Hub"
+        }
+    }
+}
+
+fn nav_link(path: &str, current: &str, name: &str, count: usize) -> Html {
+    let on = path == current;
+    html! {
+        a href=(path) class=[on.then_some("on")] aria-current=[on.then_some("page")] {
+            (name)
+            @if count > 0 { span { (count) } }
+        }
+    }
+}
+
+fn shell(view: &View, title: &str, main: Html) -> Html {
+    let due = view
+        .open
+        .iter()
+        .filter(|t| t.data.due_date.is_some_and(|d| d <= view.today))
+        .count();
+    let count = |id: Option<&str>| {
+        view.open
+            .iter()
+            .filter(|t| t.data.list_id.as_deref() == id)
+            .count()
+    };
+    let path = &view.path;
+    document(
+        title,
+        &view.theme,
+        html! {
+            div.shell {
+                aside.side {
+                    (brand())
+                    nav aria-label="Sections" {
+                        (nav_link("/", path, "Today", due))
+                        (nav_link("/upcoming", path, "Upcoming", 0))
+                        (nav_link("/lists", path, "Lists", 0))
+                        (nav_link("/settings", path, "Settings", 0))
+                    }
+                    @if !view.lists.is_empty() {
+                        h3 { "Lists" }
+                        nav aria-label="Lists" {
+                            @for list in &view.lists {
+                                (nav_link(&format!("/lists/{}", list.id), path, &list.name, count(Some(&list.id))))
+                            }
+                        }
+                    }
+                }
+                main { (main) }
+            }
+        },
+    )
+}
+
+fn quick_form(view: &View, list: Option<&str>, due_today: bool) -> Html {
+    html! {
+        form.quick method="post" action="/tasks" {
+            input name="text" aria-label="New to-do" required maxlength="500" autocomplete="off"
+                placeholder="Add a to-do, for example: buy milk Monday 9:00 #errands";
+            input type="hidden" name="back" value=(view.path);
+            @if let Some(list) = list { input type="hidden" name="list" value=(list); }
+            @if due_today { input type="hidden" name="today" value="1"; }
+            button { "Add" }
+        }
+    }
+}
+
+const HINT: &str =
+    "Words it reads: today, Monday, 14 January, 9:00, every 3 days, #list or #tag, @tag, !high.";
+
+/// One to-do: tick box, title, then date, source, tags and priority.
+fn row(view: &View, task: &Task, show_list: bool) -> Html {
+    let data = &task.data;
+    let done = task.done_at.is_some();
+    let late = !done && data.due_date.is_some_and(|d| d < view.today);
+    html! {
+        li.row.done[done] {
+            form.tick method="post" action={ "/tasks/" (task.id) "/done" } {
+                input type="hidden" name="back" value=(view.path);
+                input type="hidden" name="done" value=(if done { "0" } else { "1" });
+                input type="checkbox" aria-label=(data.title) checked[done];
+                noscript { button.quiet { (if done { "Untick" } else { "Tick" }) } }
+            }
+            div.body {
+                a.title href={ "/tasks/" (task.id) "?back=" (segment(&view.path)) } { (data.title) }
+                div.meta {
+                    @if let Some(day) = data.due_date {
+                        @if done {
+                            span { (short_day_words(day, view.today)) }
+                        } @else {
+                            span.late[late] { (due_words(day, data.due_time, view.today)) }
+                        }
+                    }
+                    @if let Some(repeat) = data.repeat { span { (repeat.words()) } }
+                    @if show_list && data.list_id.is_some() {
+                        span { (view.list_name(data.list_id.as_deref())) }
+                    }
+                    @for tag in &data.tags {
+                        a.tag href={ "/tags/" (segment(tag)) } { (tag) }
+                    }
+                    @if data.priority != Priority::None { span { (data.priority.word()) } }
+                }
+                @if !data.notes.is_empty() { div.note { (data.notes) } }
+            }
+        }
+    }
+}
+
+fn panel(view: &View, tasks: &[&Task], show_list: bool) -> Html {
+    html! {
+        ul.panel {
+            @for task in tasks { (row(view, task, show_list)) }
+        }
+    }
+}
+
+fn done_group(view: &View, title: &str, tasks: &[&Task], show_list: bool) -> Html {
+    html! {
+        @if !tasks.is_empty() {
+            details.group {
+                summary { (title) " " span.muted { (tasks.len()) } }
+                (panel(view, tasks, show_list))
+            }
+        }
+    }
+}
+
+pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
+    let view = View::load(&app, "/")?;
+    let day = view.today;
+    let overdue: Vec<&Task> = view
+        .open
+        .iter()
+        .filter(|t| t.data.due_date.is_some_and(|d| d < day))
+        .collect();
+    let todo: Vec<&Task> = view
+        .open
+        .iter()
+        .filter(|t| t.data.due_date == Some(day))
+        .collect();
+    let done: Vec<&Task> = view
+        .done
+        .iter()
+        .filter(|t| t.done_at.is_some_and(|at| date_in(&view.zone, at) == day))
+        .collect();
+    let main = html! {
+        div.top { h1 { "Today" } span.muted { (long_day_words(day)) } }
+        (quick_form(&view, None, true))
+        p.hint { (HINT) }
+        @if !overdue.is_empty() {
+            h2.late { "Overdue " span { (overdue.len()) } }
+            (panel(&view, &overdue, true))
+        }
+        @if !todo.is_empty() {
+            h2 { "To do " span { (todo.len()) } }
+            (panel(&view, &todo, true))
+        }
+        @if overdue.is_empty() && todo.is_empty() {
+            p.empty { "Nothing due. To-dos for today and late ones show up here; add one above." }
+        }
+        (done_group(&view, "Done today", &done, true))
+    };
+    Ok(shell(&view, "Today", main))
+}
+
+pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
+    let view = View::load(&app, "/upcoming")?;
+    let mut days: Vec<(Date, Vec<&Task>)> = Vec::new();
+    // Already in date order.
+    for task in &view.open {
+        let Some(day) = task.data.due_date.filter(|d| *d > view.today) else {
+            continue;
+        };
+        match days.last_mut() {
+            Some((last, tasks)) if *last == day => tasks.push(task),
+            _ => days.push((day, vec![task])),
+        }
+    }
+    let main = html! {
+        div.top { h1 { "Upcoming" } }
+        details.add { summary.button { "Add to-do" } (quick_form(&view, None, false)) p.hint { (HINT) } }
+        @for (day, tasks) in &days {
+            h2 {
+                (short_day_words(*day, view.today))
+                @if (*day - view.today).get_days() <= 6 {
+                    " " span { (day.strftime("%-d %B").to_string()) }
+                }
+            }
+            (panel(&view, tasks, true))
+        }
+        @if days.is_empty() {
+            p.empty { "To-dos with a later date show up here." }
+        }
+    };
+    Ok(shell(&view, "Upcoming", main))
+}
+
+/// The Inbox (`list` is `None`) or one list.
+fn list_view(view: &View, list: Option<&List>) -> Html {
+    let id = list.map(|list| list.id.as_str());
+    let name = list.map_or("Inbox", |list| &list.name);
+    let here = |task: &&Task| task.data.list_id.as_deref() == id;
+    let open: Vec<&Task> = view.open.iter().filter(here).collect();
+    let done: Vec<&Task> = view.done.iter().filter(here).take(DONE_SHOWN).collect();
+    let main = html! {
+        div.top { h1 { (name) } }
+        nav.filters aria-label="All lists" {
+            (nav_link("/lists", &view.path, "Inbox", 0))
+            @for other in &view.lists {
+                (nav_link(&format!("/lists/{}", other.id), &view.path, &other.name, 0))
+            }
+        }
+        div.tools {
+            details.add { summary.button { "Add to-do" } (quick_form(view, id, false)) p.hint { (HINT) } }
+            details.add {
+                summary.button.quiet { "New list" }
+                form.quick method="post" action="/lists" {
+                    input name="name" aria-label="Name of the new list" required maxlength="100";
+                    button { "Create" }
+                }
+            }
+            @if let Some(list) = list {
+                details.add {
+                    summary.button.quiet { "Rename" }
+                    form.quick method="post" action={ "/lists/" (list.id) } {
+                        input name="name" aria-label="New name" value=(list.name) required maxlength="100";
+                        button { "Save" }
+                    }
+                }
+                form method="post" action={ "/lists/" (list.id) "/delete" }
+                    data-confirm="Delete this list? Its to-dos move to the Inbox." {
+                    button.quiet.danger { "Delete list" }
+                }
+            }
+        }
+        @if open.is_empty() {
+            p.empty { "No open to-dos here." }
+        } @else {
+            (panel(view, &open, false))
+        }
+        (done_group(view, "Done", &done, false))
+    };
+    shell(view, name, main)
+}
+
+pub async fn inbox_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
+    let view = View::load(&app, "/lists")?;
+    Ok(list_view(&view, None))
+}
+
+pub async fn list_page(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let view = View::load(&app, format!("/lists/{}", segment(&id)))?;
+    let Some(list) = view.lists.iter().find(|list| list.id == id) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(list_view(&view, Some(list)).into_response())
+}
+
+pub async fn tag_page(
+    State(app): State<Arc<App>>,
+    Path(tag): Path<String>,
+) -> Result<Html, Failure> {
+    let view = View::load(&app, format!("/tags/{}", segment(&tag)))?;
+    let wanted = tag.to_lowercase();
+    let tagged = |task: &&Task| task.data.tags.iter().any(|t| t.to_lowercase() == wanted);
+    let open: Vec<&Task> = view.open.iter().filter(tagged).collect();
+    let done: Vec<&Task> = view.done.iter().filter(tagged).take(DONE_SHOWN).collect();
+    let main = html! {
+        div.top { h1 { "Tag: " (tag) } }
+        @if open.is_empty() {
+            p.empty { "No open to-dos with this tag." }
+        } @else {
+            (panel(&view, &open, true))
+        }
+        (done_group(&view, "Done", &done, true))
+    };
+    Ok(shell(&view, &tag, main))
+}
+
+#[derive(Deserialize)]
+pub struct TaskQuery {
+    back: Option<String>,
+}
+
+pub async fn task_page(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Query(query): Query<TaskQuery>,
+) -> Result<Response, Failure> {
+    let view = View::load(&app, "")?;
+    let Some(task) = app.store().task(&id)? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let data = &task.data;
+    // Checked again when the form is sent.
+    let back = local_path(query.back.as_deref());
+    let unit = data.repeat.map(|r| r.unit);
+    let main = html! {
+        div.top { h1 { "Edit to-do" } }
+        form.panel.fields method="post" action={ "/tasks/" (task.id) } {
+            input type="hidden" name="back" value=(back);
+            label { span { "Title" } input name="title" value=(data.title) required maxlength="500"; }
+            label { span { "Notes" } textarea name="notes" rows="5" { (data.notes) } }
+            label {
+                span { "List" }
+                select name="list" {
+                    option value="" { "Inbox" }
+                    @for list in &view.lists {
+                        option value=(list.id) selected[data.list_id.as_deref() == Some(&list.id)] { (list.name) }
+                    }
+                }
+            }
+            label { span { "Tags" } input name="tags" value=(data.tags.join(", ")); }
+            label {
+                span { "Priority" }
+                select name="priority" {
+                    @for priority in Priority::ALL {
+                        option value=(priority.number()) selected[data.priority == priority] {
+                            @if priority == Priority::None { "None" } @else { (priority.word()) }
+                        }
+                    }
+                }
+            }
+            div.pair {
+                label { span { "Date" } input type="date" name="date" value=[data.due_date.map(|d| d.to_string())]; }
+                label { span { "Time" } input type="time" name="time" value=[data.due_time.map(|t| t.strftime("%H:%M").to_string())]; }
+            }
+            div.pair {
+                label { span { "Repeat every" } input type="number" name="every" min="1" max="999" value=(data.repeat.map_or(1, |r| r.every)); }
+                label {
+                    span { "Unit" }
+                    select name="unit" {
+                        option value="" { "Does not repeat" }
+                        @for (value, words) in [(Unit::Day, "days"), (Unit::Week, "weeks"), (Unit::Weekday, "weekdays"), (Unit::Month, "months"), (Unit::Year, "years")] {
+                            option value=(value.word()) selected[unit == Some(value)] { (words) }
+                        }
+                    }
+                }
+            }
+            div.buttons { button { "Save" } a.button.quiet href=(back) { "Cancel" } }
+        }
+        form.apart method="post" action={ "/tasks/" (task.id) "/delete" } data-confirm="Delete this to-do?" {
+            input type="hidden" name="back" value=(back);
+            button.quiet.danger { "Delete to-do" }
+        }
+    };
+    Ok(shell(&view, "Edit to-do", main).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct SettingsQuery {
+    saved: Option<String>,
+}
+
+pub async fn settings_page(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+    Query(query): Query<SettingsQuery>,
+) -> Result<Html, Failure> {
+    let message = (query.saved.as_deref() == Some("password"))
+        .then_some("Password changed. Other devices have to sign in again.");
+    Ok(settings(&app, &session.user, message)?)
+}
+
+pub fn settings(app: &App, user: &User, message: Option<&str>) -> anyhow::Result<Html> {
+    let view = View::load(app, "/settings")?;
+    let zone = app.store().setting("timezone")?.unwrap_or_default();
+    let system = TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+    let main = html! {
+        div.top { h1 { "Settings" } }
+        @if let Some(message) = message { p.message role="status" { (message) } }
+        h2 { "Dates and look" }
+        form.panel.fields method="post" action="/settings" {
+            label {
+                span { "Time zone" }
+                input name="timezone" list="zones" value=(zone) autocomplete="off"
+                    placeholder={ "This server's: " (system) };
+                datalist id="zones" {
+                    @for name in jiff::tz::db().available() { option value=(name.as_str()) {} }
+                }
+            }
+            label {
+                span { "Appearance" }
+                select name="theme" {
+                    @for (value, words) in [("", "Same as the device"), ("light", "Light"), ("dark", "Dark")] {
+                        option value=(value) selected[view.theme == value] { (words) }
+                    }
+                }
+            }
+            div.buttons { button { "Save" } }
+        }
+        h2 { "Password for " (user.username) }
+        form.panel.fields method="post" action="/settings/password" {
+            input type="text" name="username" value=(user.username) autocomplete="username" hidden readonly;
+            label { span { "Current password" } input type="password" name="current" required autocomplete="current-password"; }
+            label { span { "New password, at least 12 characters" } input type="password" name="password" required minlength="12" autocomplete="new-password"; }
+            label { span { "New password again" } input type="password" name="repeat" required minlength="12" autocomplete="new-password"; }
+            div.buttons { button { "Change password" } }
+        }
+        form.apart method="post" action="/logout" { button.quiet { "Sign out" } }
+    };
+    Ok(shell(&view, "Settings", main))
+}
+
+fn door(title: &str, error: Option<&str>, form: Html) -> Html {
+    document(
+        title,
+        "",
+        html! {
+            main.door {
+                (brand())
+                h1 { (title) }
+                @if let Some(error) = error { p.message.bad role="alert" { (error) } }
+                (form)
+            }
+        },
+    )
+}
+
+pub fn setup(username: &str, error: Option<&str>) -> Html {
+    door(
+        "First login",
+        error,
+        html! {
+            p { "Choose the password for " b { (username) } ". The setup code is in the server's log." }
+            form.panel.fields method="post" action="/setup" {
+                input type="text" name="username" value=(username) autocomplete="username" hidden readonly;
+                label { span { "Setup code" } input name="code" required autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX"; }
+                label { span { "Password, at least 12 characters" } input type="password" name="password" required minlength="12" autocomplete="new-password"; }
+                label { span { "Password again" } input type="password" name="repeat" required minlength="12" autocomplete="new-password"; }
+                div.buttons { button { "Set password" } }
+            }
+        },
+    )
+}
+
+pub fn login(error: Option<&str>) -> Html {
+    door(
+        "Sign in",
+        error,
+        html! {
+            form.panel.fields method="post" action="/login" {
+                label { span { "Username" } input name="username" required autocomplete="username"; }
+                label { span { "Password" } input type="password" name="password" required autocomplete="current-password"; }
+                div.buttons { button { "Sign in" } }
+            }
+        },
+    )
+}
