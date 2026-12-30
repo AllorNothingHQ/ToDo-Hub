@@ -4319,6 +4319,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "tempfile",
+ "todo-hub-calendars",
  "todo-hub-core",
  "todo-hub-server",
  "todo-hub-store",

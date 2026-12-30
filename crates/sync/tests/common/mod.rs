@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use jiff::civil::{Date, date};
+use todo_hub_calendars::Rules;
 use todo_hub_server::{App, Config, DATABASE, Link};
 use todo_hub_store::Store;
 use todo_hub_sync::{Client, TokenStore};
@@ -41,6 +42,7 @@ pub struct Server {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     codes: Arc<Mutex<Vec<String>>>,
     pub cookie: String,
+    calendars: Rules,
 }
 
 /// Invented for each run.
@@ -60,7 +62,12 @@ pub fn agent() -> ureq::Agent {
 
 impl Server {
     pub fn new() -> Self {
+        Self::with_calendars(Rules::default())
+    }
+
+    pub fn with_calendars(calendars: Rules) -> Self {
         let mut server = Self {
+            calendars,
             folder: tempfile::tempdir().unwrap(),
             runtime: tokio::runtime::Runtime::new().unwrap(),
             address: "127.0.0.1:0".parse().unwrap(),
@@ -79,6 +86,7 @@ impl Server {
         let config = Config {
             data_dir: PathBuf::from(self.folder.path()),
             auth_username: "sample".into(),
+            calendars: self.calendars.clone(),
             ..Config::default()
         };
         let codes = self.codes.clone();
