@@ -135,7 +135,7 @@ pub(crate) fn find(note: &str, content: &str) -> Vec<Found> {
 pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
     content
         .split('\n')
-        .zip(owners(content, without))
+        .zip(owners(content, without, false))
         .enumerate()
         .filter(|(line, (text, _))| {
             without != Some(*line) && !text.trim_matches(['>', ' ', '\t', '\r']).is_empty()
@@ -144,16 +144,16 @@ pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> 
         .collect()
 }
 
-/// The first line of the item or quote that holds the item starting on `line`.
+/// The first line of the item that holds the item starting on `line`.
 pub(crate) fn parent(content: &str, line: usize) -> Option<usize> {
-    let owners = owners(content, None).into_iter().nth(line)?;
+    let owners = owners(content, None, true).into_iter().nth(line)?;
     (owners.last() == Some(&line))
         .then(|| owners.iter().rev().nth(1).copied())
         .flatten()
 }
 
 /// For each line, the first lines of the items, quotes and code blocks it is in, outermost first.
-fn owners(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
+fn owners(content: &str, without: Option<usize>, items_only: bool) -> Vec<Vec<usize>> {
     let offset = body(content);
     let starts: Vec<usize> = std::iter::once(0)
         .chain(content.match_indices('\n').map(|(i, _)| i + 1))
@@ -166,7 +166,8 @@ fn owners(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
         if !matches!(
             event,
             Event::Start(Tag::Item | Tag::BlockQuote(_) | Tag::CodeBlock(_))
-        ) {
+        ) || (items_only && !matches!(event, Event::Start(Tag::Item)))
+        {
             continue;
         }
         let (from, to) = (offset + range.start, offset + range.end);

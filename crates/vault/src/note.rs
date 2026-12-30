@@ -100,21 +100,21 @@ fn starts_a_block(line: &str, outer: bool) -> bool {
         || line.starts_with("~~~")
 }
 
+/// How far to the right `text` reaches, a tab going to the next fourth column.
+fn columns(text: &str) -> usize {
+    text.chars()
+        .fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+}
+
 /// The indent of the first line below the task's text, if that line belongs to the task.
 fn child_indent<'a>(below: &'a str, prefix: &str, content: usize) -> Option<&'a str> {
-    let width = |indent: &str| {
-        indent
-            .chars()
-            .map(|c| if c == '\t' { 4 } else { 1 })
-            .sum::<usize>()
-    };
     let line = below
         .split('\n')
         .map(|line| line.trim_end_matches('\r'))
         .find(|line| !unquoted(line).is_empty())?;
     let indent = &line[..line.len() - unquoted(line).len()];
-    let start = width(prefix) + content;
-    (width(indent) >= start && width(indent) < start + 4)
+    let start = columns(prefix) + content;
+    (columns(indent) >= start && columns(indent) < start + 4)
         .then(|| indent.strip_prefix(prefix))
         .flatten()
 }
@@ -155,7 +155,13 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<(String, u
             "\n"
         };
 
-    let column = marker.len() + if gap > 4 { 1 } else { gap };
+    let marker_column = columns(&trimmed[..marker_at]);
+    let spaced = columns(before) - columns(trimmed);
+    let column = if spaced > 4 {
+        columns(trimmed) - marker_column + 1
+    } else {
+        columns(before) - marker_column
+    };
 
     // Skip what continues the task's text.
     let depth = quotes(line);
@@ -171,7 +177,7 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<(String, u
         let next = content[from..to].trim_end_matches('\r');
         let words = unquoted(next);
         let indent = next.len() - words.len();
-        let outer = indent < prefix.len() + column;
+        let outer = columns(&next[..indent]) < columns(&prefix) + column;
         if words.is_empty() || quotes(next) > depth || starts_a_block(words, outer) {
             break;
         }

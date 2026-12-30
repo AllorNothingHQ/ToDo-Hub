@@ -780,3 +780,18 @@ fn a_note_line_counts_as_written_only_under_its_own_task() {
     assert!(has("a"));
     assert!(!has("b"));
 }
+
+/// A tab reaches the next fourth column, after a list marker and in an indent.
+#[test]
+fn tabs_count_to_the_next_fourth_column() {
+    for (old, new) in [
+        ("-\t[ ] a\n", "-\t[ ] a\n    - N\n"),
+        ("- [ ] a\n\t2. x\n", "- [ ] a\n\t2. x\n  - N\n"),
+    ] {
+        let vault = Vault::new(&[("n.md", old)]);
+        let a = vault.scan().remove(0).target();
+        let outcome = vault.write(&a, &Edit::Note("N".into()));
+        assert_eq!(outcome, Outcome::Done, "{old:?}");
+        assert_eq!(String::from_utf8(vault.get("n.md")).unwrap(), new);
+    }
+}
