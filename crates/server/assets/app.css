@@ -118,7 +118,7 @@ nav.filters a.on { background: var(--accent-soft); color: var(--accent-soft-text
   .shell { display: block; }
   .side { width: auto; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; }
   .side nav { flex-direction: row; overflow-x: auto; }
-  .side nav a { white-space: nowrap; padding: 11px 12px; }
+  .side nav a { white-space: nowrap; padding: 11px 8px; }
   .side h3, .side h3 + nav { display: none; }
   main { padding: 12px; }
   .tick { width: 44px; height: 44px; margin: -12px -10px -12px -14px; }
