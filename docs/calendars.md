@@ -61,6 +61,10 @@ A PC trusts the server it is connected to: the server decides which appointments
 
 - At most 10 accounts, 50 calendars per account, 10,000 events per calendar and 20,000 events in all. An event over 256 KB is left out.
 - One appointment covers at most 400 days. One series shows at most 1,000 dates on a page.
+- All events together take at most 12 MB, so that a connected PC can take them in one answer. An account that would go over is not saved.
+- A rule that names more than 24 times of one day is not followed; the first date shows.
+- A page shows at most 5,000 appointment days and spends at most 2 seconds placing them. The rest is left off.
+- One look at an account stops after 5 minutes and changes nothing.
 - "This and all later dates" changes written as `RANGE=THISANDFUTURE` change only that date. Apple splits the series instead.
 - A time zone a calendar defines itself, under a name nothing else knows, is taken at its winter offset.
 - Upcoming shows appointments of the next 60 days. The calendar shows any time.

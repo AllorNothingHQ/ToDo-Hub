@@ -84,11 +84,16 @@ fn place(
     })
 }
 
+/// The most times of one day a rule may name.
+const MAX_PER_DAY: usize = 24;
+
 /// A rule with its `UNTIL` as a wall-clock time of the series, marked `Z` like the start is for
 /// the calculation. `None` for a rule that is not followed.
 fn wall_rule(rule: &str, zone: Option<&str>, all_day: bool, reader: &TimeZone) -> Option<String> {
     let mut parts = Vec::new();
     let mut known = false;
+    // The calculation builds a whole year or month of these before it gives the first one.
+    let mut per_day = 1usize;
     for part in rule.split(';').filter(|part| !part.is_empty()) {
         let (name, value) = part.split_once('=')?;
         let name = name.to_ascii_uppercase();
@@ -100,6 +105,12 @@ fn wall_rule(rule: &str, zone: Option<&str>, all_day: bool, reader: &TimeZone) -
                     value.as_str(),
                     "HOURLY" | "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY"
                 );
+            }
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" => {
+                per_day = per_day.saturating_mul(value.split(',').count());
+                if per_day > MAX_PER_DAY {
+                    return None;
+                }
             }
             "INTERVAL" if value.parse::<u16>().is_ok_and(|n| n == 0) => return None,
             "UNTIL" => {

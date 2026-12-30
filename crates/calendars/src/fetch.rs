@@ -2,6 +2,7 @@
 //! gives no result at all, so that a broken answer never removes appointments.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use http::Uri;
 
@@ -16,6 +17,11 @@ const MAX_LISTED: usize = 10_000;
 const MAX_CHANGED: usize = 20_000;
 const MAX_RESOURCE: usize = 256 * 1024;
 const MAX_RECORD: usize = 64 * 1024;
+/// All events of one look together, so that they can also be kept.
+const MAX_BYTES: usize = 12 * 1024 * 1024;
+const MAX_HREF: usize = 1000;
+/// A server that trickles may not hold up the other accounts for ever.
+const DEADLINE: Duration = Duration::from_secs(5 * 60);
 const PER_REQUEST: usize = 50;
 const NAME_LIMIT: usize = 100;
 
@@ -93,9 +99,15 @@ fn calendars(client: &Client) -> Result<Vec<Listed>, Error> {
     let home = link(client, &principal, HOME, CALDAV, "calendar-home-set")?;
     let (at, xml) = client.ask(Method::Propfind, &home, 1, CALENDARS)?;
     let mut found = Vec::new();
+    // Without the folder itself, the list is not the folder's.
+    let mut whole = false;
     responses(&xml, |response| {
-        let calendar = prop(response, DAV, "resourcetype")
-            .is_some_and(|kind| child(kind, CALDAV, "calendar").is_some());
+        // A list with a hole in it would remove the calendar that fell through.
+        let kind = prop(response, DAV, "resourcetype").ok_or(Error::Answer)?;
+        let address = child(response, DAV, "href").ok_or(Error::Answer)?;
+        whole |= path_of(&client.resolve(&at, &text_of(address))?).trim_end_matches('/')
+            == path_of(&at).trim_end_matches('/');
+        let calendar = child(kind, CALDAV, "calendar").is_some();
         // Reminder lists are calendars too, but hold no appointments.
         let events = prop(response, CALDAV, "supported-calendar-component-set").is_none_or(|set| {
             set.children()
@@ -124,6 +136,9 @@ fn calendars(client: &Client) -> Result<Vec<Listed>, Error> {
         }
         Ok(())
     })?;
+    if !whole {
+        return Err(Error::Answer);
+    }
     Ok(found)
 }
 
@@ -132,16 +147,19 @@ fn list(client: &Client, calendar: &str) -> Result<Vec<(String, String)>, Error>
     let (at, xml) = client.ask(Method::Report, calendar, 1, LIST)?;
     let mut found = Vec::new();
     responses(&xml, |response| {
-        // A server that cut its answer says so with 507.
-        if status_of(response).is_some_and(|status| status == 507) {
+        // A server that cut its answer says so with 507; any other failure is as bad.
+        if status_of(response).is_some_and(|status| status != 200) {
             return Err(Error::Answer);
         }
+        // An event left out here would be taken as deleted.
         let href = child(response, DAV, "href").ok_or(Error::Answer)?;
-        let Some(etag) = prop(response, DAV, "getetag") else {
-            return Ok(());
-        };
+        let etag = prop(response, DAV, "getetag").ok_or(Error::Answer)?;
         client.resolve(&at, &text_of(href))?;
-        found.push((text_of(href).trim().to_owned(), text_of(etag)));
+        let (href, etag) = (text_of(href).trim().to_owned(), text_of(etag));
+        if href.len() > MAX_HREF || etag.len() > MAX_HREF {
+            return Err(Error::TooLarge);
+        }
+        found.push((href, etag));
         if found.len() > MAX_LISTED {
             return Err(Error::TooLarge);
         }
@@ -204,7 +222,13 @@ fn read(client: &Client, calendar: &str, hrefs: &[String]) -> Result<Vec<Event>,
 pub fn fetch(client: &Client, known: &[Known]) -> Result<Vec<Fetched>, Error> {
     let mut result = Vec::new();
     let mut total = 0;
+    let mut bytes = 0;
+    let started = Instant::now();
+    let late = || (started.elapsed() > DEADLINE).then_some(Error::Unreachable);
     for listed in calendars(client)? {
+        if let Some(error) = late() {
+            return Err(error);
+        }
         let href = path_of(&listed.address);
         let before = known.iter().find(|calendar| calendar.href == href);
         let same =
@@ -230,7 +254,19 @@ pub fn fetch(client: &Client, known: &[Known]) -> Result<Vec<Fetched>, Error> {
                 return Err(Error::TooLarge);
             }
             for some in wanted.chunks(PER_REQUEST) {
+                if let Some(error) = late() {
+                    return Err(error);
+                }
                 let events = read(client, &listed.address, some)?;
+                bytes += events
+                    .iter()
+                    .filter_map(|event| event.record.as_ref())
+                    .filter_map(|record| serde_json::to_string(record).ok())
+                    .map(|json| json.len())
+                    .sum::<usize>();
+                if bytes > MAX_BYTES {
+                    return Err(Error::TooLarge);
+                }
                 for gone in some
                     .iter()
                     .filter(|h| !events.iter().any(|e| &e.href == *h))

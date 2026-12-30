@@ -17,6 +17,8 @@ pub const MAX_ACCOUNTS: usize = 10;
 const MAX_CALENDARS: usize = 500;
 const MAX_EVENTS: i64 = 20_000;
 const MAX_RECORD: usize = 64 * 1024;
+/// All kept events together, so that a connected PC can take them in one answer.
+const MAX_BYTES: i64 = 12 * 1024 * 1024;
 const REV: &str = "calendar_rev";
 const MIRRORED: &str = "calendar_mirrored_rev";
 
@@ -138,6 +140,108 @@ fn delete_account(tx: &Transaction<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Keeps what a fetch of one account found. Does nothing if the account is gone.
+fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar]) -> Result<()> {
+    let there = tx.execute(
+        "UPDATE calendar_accounts SET fetched_at = ?2 WHERE id = ?1 AND server = 0",
+        params![account, now_ms()],
+    )?;
+    if there == 0 {
+        return Ok(());
+    }
+    let mut differs = tx.execute(
+        "UPDATE calendar_accounts SET problem = '', paused = 0
+             WHERE id = ?1 AND (problem <> '' OR paused)",
+        [account],
+    )? > 0;
+    let ids: HashSet<String> = found
+        .iter()
+        .map(|c| calendar_id(account, &c.href))
+        .collect();
+    let old: Vec<String> = tx
+        .prepare("SELECT id FROM calendars WHERE account_id = ?1")?
+        .query_map([account], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in old.iter().filter(|id| !ids.contains(*id)) {
+        delete_calendar(tx, id)?;
+        differs = true;
+    }
+    for calendar in found {
+        let id = calendar_id(account, &calendar.href);
+        differs |= tx.execute(
+            "INSERT INTO calendars (id, account_id, href, name, marker)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (id) DO UPDATE SET name = ?4 WHERE name <> ?4",
+            params![id, account, calendar.href, calendar.name, calendar.marker],
+        )? > 0;
+        if calendar.unchanged {
+            continue;
+        }
+        tx.execute(
+            "UPDATE calendars SET marker = ?2 WHERE id = ?1",
+            params![id, calendar.marker],
+        )?;
+        let present: HashSet<&str> = calendar.present.iter().map(String::as_str).collect();
+        let kept: Vec<String> = tx
+            .prepare("SELECT href FROM calendar_events WHERE calendar_id = ?1")?
+            .query_map([&id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for href in kept.iter().filter(|h| !present.contains(h.as_str())) {
+            differs |= tx.execute(
+                "DELETE FROM calendar_events WHERE calendar_id = ?1 AND href = ?2",
+                [&id, href],
+            )? > 0;
+        }
+        for event in &calendar.changed {
+            let record = event
+                .record
+                .as_deref()
+                .filter(|record| record.len() <= MAX_RECORD)
+                .unwrap_or_default();
+            let same: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM calendar_events
+                     WHERE calendar_id = ?1 AND href = ?2 AND record = ?3)",
+                params![id, event.href, record],
+                |row| row.get(0),
+            )?;
+            differs |= !same;
+            tx.execute(
+                "INSERT INTO calendar_events (calendar_id, href, etag, record)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (calendar_id, href) DO UPDATE SET etag = ?3, record = ?4",
+                params![id, event.href, event.etag, record],
+            )?;
+        }
+    }
+    let (events, bytes): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), IFNULL(SUM(length(CAST(record AS BLOB)) + length(CAST(href AS BLOB))), 0) FROM calendar_events",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if events > MAX_EVENTS || bytes > MAX_BYTES {
+        return Err(Error::TooLarge);
+    }
+    if differs {
+        changed(tx)?;
+    }
+    Ok(())
+}
+
+fn save_account(
+    tx: &Transaction<'_>,
+    id: &str,
+    source: &str,
+    address: &str,
+    sealed: &str,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO calendar_accounts (id, source, address, sealed) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (id) DO UPDATE SET address = ?3, sealed = ?4, problem = '', paused = 0",
+        params![id, source, address, sealed],
+    )?;
+    changed(tx)
+}
+
 impl Store {
     pub fn calendar_accounts(&self) -> Result<Vec<CalendarAccount>> {
         let mut query = self.db.prepare(
@@ -181,12 +285,23 @@ impl Store {
         sealed: &str,
     ) -> Result<()> {
         let tx = self.transaction()?;
-        tx.execute(
-            "INSERT INTO calendar_accounts (id, source, address, sealed) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (id) DO UPDATE SET address = ?3, sealed = ?4, problem = '', paused = 0",
-            params![id, source, address, sealed],
-        )?;
-        changed(&tx)?;
+        save_account(&tx, id, source, address, sealed)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Adds an account with what its first fetch found, both or nothing.
+    pub fn add_calendar_account(
+        &self,
+        id: &str,
+        source: &str,
+        address: &str,
+        sealed: &str,
+        found: &[FetchedCalendar],
+    ) -> Result<()> {
+        let tx = self.transaction()?;
+        save_account(&tx, id, source, address, sealed)?;
+        keep(&tx, id, found)?;
         tx.commit()?;
         Ok(())
     }
@@ -245,84 +360,7 @@ impl Store {
     /// Keeps what a fetch of one account found. Does nothing if the account is gone.
     pub fn apply_fetch(&self, account: &str, found: &[FetchedCalendar]) -> Result<()> {
         let tx = self.transaction()?;
-        let there = tx.execute(
-            "UPDATE calendar_accounts SET fetched_at = ?2 WHERE id = ?1 AND server = 0",
-            params![account, now_ms()],
-        )?;
-        if there == 0 {
-            return Ok(());
-        }
-        let mut differs = tx.execute(
-            "UPDATE calendar_accounts SET problem = '', paused = 0
-             WHERE id = ?1 AND (problem <> '' OR paused)",
-            [account],
-        )? > 0;
-        let ids: HashSet<String> = found
-            .iter()
-            .map(|c| calendar_id(account, &c.href))
-            .collect();
-        let old: Vec<String> = tx
-            .prepare("SELECT id FROM calendars WHERE account_id = ?1")?
-            .query_map([account], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in old.iter().filter(|id| !ids.contains(*id)) {
-            delete_calendar(&tx, id)?;
-            differs = true;
-        }
-        for calendar in found {
-            let id = calendar_id(account, &calendar.href);
-            differs |= tx.execute(
-                "INSERT INTO calendars (id, account_id, href, name, marker)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (id) DO UPDATE SET name = ?4 WHERE name <> ?4",
-                params![id, account, calendar.href, calendar.name, calendar.marker],
-            )? > 0;
-            if calendar.unchanged {
-                continue;
-            }
-            tx.execute(
-                "UPDATE calendars SET marker = ?2 WHERE id = ?1",
-                params![id, calendar.marker],
-            )?;
-            let present: HashSet<&str> = calendar.present.iter().map(String::as_str).collect();
-            let kept: Vec<String> = tx
-                .prepare("SELECT href FROM calendar_events WHERE calendar_id = ?1")?
-                .query_map([&id], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for href in kept.iter().filter(|h| !present.contains(h.as_str())) {
-                differs |= tx.execute(
-                    "DELETE FROM calendar_events WHERE calendar_id = ?1 AND href = ?2",
-                    [&id, href],
-                )? > 0;
-            }
-            for event in &calendar.changed {
-                let record = event
-                    .record
-                    .as_deref()
-                    .filter(|record| record.len() <= MAX_RECORD)
-                    .unwrap_or_default();
-                let same: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM calendar_events
-                     WHERE calendar_id = ?1 AND href = ?2 AND record = ?3)",
-                    params![id, event.href, record],
-                    |row| row.get(0),
-                )?;
-                differs |= !same;
-                tx.execute(
-                    "INSERT INTO calendar_events (calendar_id, href, etag, record)
-                     VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (calendar_id, href) DO UPDATE SET etag = ?3, record = ?4",
-                    params![id, event.href, event.etag, record],
-                )?;
-            }
-        }
-        let events: i64 = tx.query_row("SELECT COUNT(*) FROM calendar_events", [], |r| r.get(0))?;
-        if events > MAX_EVENTS {
-            return Err(Error::TooLarge);
-        }
-        if differs {
-            changed(&tx)?;
-        }
+        keep(&tx, account, found)?;
         tx.commit()?;
         Ok(())
     }

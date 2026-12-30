@@ -52,6 +52,10 @@ fn offset(text: &str) -> Option<Offset> {
 
 fn known(id: &str) -> Option<String> {
     let id = id.trim();
+    // The search below costs with the square of the length.
+    if id.len() > 200 {
+        return None;
+    }
     if let Some((_, name)) = WINDOWS.iter().find(|(windows, _)| *windows == id) {
         return Some((*name).to_owned());
     }

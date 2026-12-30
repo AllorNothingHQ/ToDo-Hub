@@ -152,6 +152,21 @@ fn a_refused_password_a_dead_server_and_nonsense() {
 }
 
 #[test]
+fn a_partial_answer_gives_nothing_at_all() {
+    let fake = fake();
+    let client = client(&fake, PASSWORD);
+    for mode in [
+        Mode::CutCalendars,
+        Mode::NoCalendars,
+        Mode::CutEvents,
+        Mode::DeepHidden,
+    ] {
+        fake.mode(mode.clone());
+        assert_eq!(fetch(&client, &[]).unwrap_err(), Error::Answer, "{mode:?}");
+    }
+}
+
+#[test]
 fn the_password_goes_nowhere_else() {
     let fake = fake();
     let foreign = Fake::start();

@@ -13,7 +13,7 @@ use todo_hub_core::{long_day_words, short_day_words};
 use todo_hub_store::{CALENDAR_COLORS, CalendarAccount, CalendarInfo, Task};
 
 use crate::actions::local_path;
-use crate::calendars::{Appointment, appointments};
+use crate::calendars::{Appointment, appointments, load};
 use crate::notes::Item;
 use crate::pages::{View, moment, shell};
 use crate::{App, Failure};
@@ -253,7 +253,8 @@ pub async fn calendar_page(
             chosen.saturating_add(i64::from(AGENDA_DAYS - 1).days()),
         ),
     };
-    let found = appointments(&app.store(), from, to, &view.zone)?;
+    let kept = load(&app.store())?;
+    let found = appointments(&kept, from, to, &view.zone);
     let days = days(&view, &found, from, to);
     let title = match shape {
         Shape::Month => chosen.strftime("%B %Y").to_string(),

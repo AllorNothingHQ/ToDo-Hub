@@ -2,12 +2,15 @@
 //! docs/calendars.md.
 
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use todo_hub_calendars::{Client, Error, Fetched, Known, Occurrence, Record, fetch, occurrences};
-use todo_hub_store::{CalendarAccount, FetchedCalendar, FetchedEvent, MAX_ACCOUNTS, Store};
+use todo_hub_store::{
+    CalendarAccount, CalendarInfo, CalendarRecord, FetchedCalendar, FetchedEvent, MAX_ACCOUNTS,
+    Store,
+};
 
 use crate::App;
 
@@ -17,6 +20,8 @@ const EVERY_MS: i64 = 15 * 60 * 1000;
 const LOOK: Duration = Duration::from_secs(30);
 /// Appointments shown on one page, at most.
 const MAX_SHOWN: usize = 5000;
+/// The time one page spends on placing appointments, at most.
+const EXPAND_FOR: Duration = Duration::from_secs(2);
 const ADDRESS_LIMIT: usize = 254;
 const PASSWORD_LIMIT: usize = 200;
 const NOT_KEPT: &str = "The calendars are larger than ToDo-Hub keeps. Nothing was changed.";
@@ -161,16 +166,12 @@ impl App {
             .sealer
             .seal(&password, &owner(&id))
             .map_err(|e| failed(&e))?;
-        let store = self.store();
-        store
-            .save_calendar_account(&id, "apple", address, &sealed)
-            .map_err(|e| failed(&e))?;
-        match store.apply_fetch(&id, &kept(found)) {
+        let added = self
+            .store()
+            .add_calendar_account(&id, "apple", address, &sealed, &kept(found));
+        match added {
             Ok(()) => Ok(()),
-            Err(todo_hub_store::Error::TooLarge) => {
-                store.remove_calendar_account(&id).map_err(|e| failed(&e))?;
-                Err(NOT_KEPT.to_owned())
-            }
+            Err(todo_hub_store::Error::TooLarge) => Err(NOT_KEPT.to_owned()),
             Err(error) => Err(failed(&error)),
         }
     }
@@ -196,36 +197,50 @@ pub struct Appointment {
     pub color: i64,
 }
 
-/// What shows between `from` and `to`, both included, in the order of days and times.
-pub fn appointments(
-    store: &Store,
-    from: Date,
-    to: Date,
-    zone: &TimeZone,
-) -> anyhow::Result<Vec<Appointment>> {
-    let calendars = store.calendars()?;
+/// What is kept of the calendars that show, read from the database at once.
+pub struct Kept {
+    calendars: Vec<CalendarInfo>,
+    records: Vec<CalendarRecord>,
+}
+
+pub fn load(store: &Store) -> anyhow::Result<Kept> {
+    Ok(Kept {
+        calendars: store.calendars()?,
+        records: store.calendar_records()?,
+    })
+}
+
+/// What shows between `from` and `to`, both included, in the order of days and times. Needs no
+/// database, and stops after [`EXPAND_FOR`] whatever the rules ask.
+pub fn appointments(kept: &Kept, from: Date, to: Date, zone: &TimeZone) -> Vec<Appointment> {
+    let started = Instant::now();
     let mut found = Vec::new();
-    for event in store.calendar_records()? {
-        let Some(calendar) = calendars.iter().find(|c| c.id == event.calendar_id) else {
+    // A page shows an appointment on each of its days, so days are what is counted.
+    let mut shown = 0;
+    'events: for event in &kept.records {
+        let Some(calendar) = kept.calendars.iter().find(|c| c.id == event.calendar_id) else {
             continue;
         };
         let Ok(record) = serde_json::from_str::<Record>(&event.record) else {
             continue;
         };
-        found.extend(
-            occurrences(&record, from, to, zone)
-                .into_iter()
-                .map(|what| Appointment {
-                    what,
-                    calendar: calendar.name.clone(),
-                    color: calendar.color,
-                }),
-        );
-        if found.len() >= MAX_SHOWN {
+        for what in occurrences(&record, from, to, zone) {
+            let days = what.first.max(from).until(what.last.min(to));
+            shown += days.map_or(1, |span| span.get_days().max(0) as usize + 1);
+            if shown > MAX_SHOWN {
+                break 'events;
+            }
+            found.push(Appointment {
+                what,
+                calendar: calendar.name.clone(),
+                color: calendar.color,
+            });
+        }
+        if started.elapsed() >= EXPAND_FOR {
+            tracing::warn!("too many repeats: some appointments are left off this page");
             break;
         }
     }
-    found.truncate(MAX_SHOWN);
     found.sort_by(|a, b| {
         (a.what.first, a.what.start, &a.what.title).cmp(&(
             b.what.first,
@@ -233,5 +248,5 @@ pub fn appointments(
             &b.what.title,
         ))
     });
-    Ok(found)
+    found
 }

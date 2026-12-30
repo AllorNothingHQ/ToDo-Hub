@@ -181,21 +181,43 @@ impl Client {
     }
 }
 
+/// Where a tag that starts `rest` ends: the first `>` outside quotes.
+fn tag_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    rest.bytes().position(|byte| {
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None => return byte == b'>',
+        }
+        false
+    })
+}
+
 /// Refuses what would make the parser recurse without end.
 fn shallow(text: &str) -> bool {
     let mut depth = 0usize;
     let mut rest = text;
     while let Some(at) = rest.find('<') {
         rest = &rest[at..];
-        if let Some(inside) = rest.strip_prefix("<![CDATA[") {
-            rest = inside.find("]]>").map_or("", |end| &inside[end + 3..]);
+        // What holds no elements is skipped whole, whatever it looks like inside.
+        let skipped = [("<![CDATA[", "]]>"), ("<!--", "-->"), ("<?", "?>")]
+            .iter()
+            .find_map(|(open, close)| Some((rest.strip_prefix(open)?, close)));
+        if let Some((inside, close)) = skipped {
+            rest = inside
+                .find(close)
+                .map_or("", |end| &inside[end + close.len()..]);
             continue;
         }
-        let end = rest.find('>').unwrap_or(rest.len() - 1);
+        let Some(end) = tag_end(rest) else {
+            break;
+        };
         let tag = &rest[..=end];
         if tag.starts_with("</") {
             depth = depth.saturating_sub(1);
-        } else if !tag.starts_with("<?") && !tag.starts_with("<!") && !tag.ends_with("/>") {
+        } else if !tag.starts_with("<!") && !tag.ends_with("/>") {
             depth += 1;
             if depth > MAX_DEPTH {
                 return false;

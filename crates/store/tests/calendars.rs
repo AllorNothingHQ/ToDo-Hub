@@ -289,3 +289,25 @@ fn a_session_five_database_opens_without_loss() {
         .unwrap();
     assert_eq!(color, 5);
 }
+
+#[test]
+fn too_much_changes_nothing_and_keeps_the_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path(), "a.db");
+    let id = account(&store, "someone@example.com");
+    store
+        .apply_fetch(&id, &[calendar("/h/", "Home", &[("/h/a", "1", "one")])])
+        .unwrap();
+    let large = "x".repeat(60_000);
+    let names: Vec<String> = (0..300).map(|n| format!("/h/{n}")).collect();
+    let events: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), "1", large.as_str()))
+        .collect();
+    let found = [calendar("/h/", "Home", &events)];
+    assert!(store.apply_fetch(&id, &found).is_err());
+    let again = store.add_calendar_account(&id, "apple", "someone@example.com", "new", &found);
+    assert!(again.is_err());
+    assert_eq!(records(&store), ["one"]);
+    assert_eq!(store.calendar_accounts().unwrap()[0].sealed, "sealed-words");
+}

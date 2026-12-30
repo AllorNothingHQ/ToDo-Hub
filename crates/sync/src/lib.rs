@@ -184,6 +184,9 @@ impl Client {
             let mut response = self
                 .agent
                 .get(format!("{server}/api/calendars"))
+                .config()
+                .timeout_global(Some(REFRESH_LIMIT))
+                .build()
                 .header("Authorization", format!("Bearer {token}"))
                 .call()
                 .map_err(|_| UNREACHABLE.to_owned())?;

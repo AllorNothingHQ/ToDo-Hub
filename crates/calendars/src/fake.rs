@@ -17,6 +17,14 @@ pub enum Mode {
     Deep,
     /// A valid answer with nothing in it.
     Empty,
+    /// The list of calendars without one of them answered properly.
+    CutCalendars,
+    /// The list of calendars without its own folder.
+    NoCalendars,
+    /// The list of events with one of them answered with an error.
+    CutEvents,
+    /// Deep nesting that hides behind quotes and comments.
+    DeepHidden,
     /// Error 500.
     Broken,
     /// Sends every request to this address.
@@ -196,6 +204,13 @@ fn response(href: &str, props: &str) -> String {
     )
 }
 
+/// An item the server could not answer for.
+fn failed(href: &str) -> String {
+    format!(
+        "<response><href>{href}</href><propstat><prop><getetag/><resourcetype/></prop><status>HTTP/1.1 500 Internal Server Error</status></propstat></response>"
+    )
+}
+
 /// The status line, one more header and the body.
 fn answer(state: &State, request: &Request) -> (&'static str, String, String) {
     let found = |body: String| ("207 Multi-Status", String::new(), body);
@@ -204,6 +219,11 @@ fn answer(state: &State, request: &Request) -> (&'static str, String, String) {
         Mode::Garbage => return found("<html>oops".to_owned()),
         Mode::Deep => return found("<a>".repeat(100_000) + &"</a>".repeat(100_000)),
         Mode::Empty => return found(multistatus("")),
+        Mode::DeepHidden => {
+            return found(
+                r#"<a x="/>"><!-- </a> --><?p </a> ?>"#.repeat(100_000) + &"</a>".repeat(100_000),
+            );
+        }
         Mode::Broken => return plain("500 Internal Server Error"),
         Mode::Redirect(to) => {
             return ("302 Found", format!("Location: {to}\r\n"), String::new());
@@ -249,6 +269,9 @@ fn answer(state: &State, request: &Request) -> (&'static str, String, String) {
         let props = format!("<c:calendar-home-set><href>{host}{home}</href></c:calendar-home-set>");
         return found(multistatus(&response(&request.path, &props)));
     }
+    if request.path == home && state.mode == Mode::NoCalendars {
+        return found(multistatus(""));
+    }
     if request.path == home {
         let mut all = response(&home, "<resourcetype><collection/></resourcetype>");
         for (id, calendar) in &user.calendars {
@@ -257,7 +280,11 @@ fn answer(state: &State, request: &Request) -> (&'static str, String, String) {
                 escape(&calendar.name),
                 calendar.marker
             );
-            all.push_str(&response(&format!("{home}{id}/"), &props));
+            if state.mode == Mode::CutCalendars {
+                all.push_str(&failed(&format!("{home}{id}/")));
+            } else {
+                all.push_str(&response(&format!("{home}{id}/"), &props));
+            }
         }
         return found(multistatus(&all));
     }
@@ -288,6 +315,10 @@ fn answer(state: &State, request: &Request) -> (&'static str, String, String) {
         }
     } else {
         for (file, (version, _)) in &calendar.events {
+            if state.mode == Mode::CutEvents {
+                all.push_str(&failed(&format!("{}{file}", request.path)));
+                continue;
+            }
             all.push_str(&response(
                 &format!("{}{file}", request.path),
                 &format!("<getetag>\"{version}\"</getetag>"),

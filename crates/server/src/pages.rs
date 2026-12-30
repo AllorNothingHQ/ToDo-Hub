@@ -16,7 +16,7 @@ use todo_hub_store::{Device, List, Task, User};
 use crate::actions::{EditValues, local_path};
 use crate::auth::Session;
 use crate::calendar_pages::{self, count_on};
-use crate::calendars::appointments;
+use crate::calendars::{appointments, load};
 use crate::notes::{self, Item};
 use crate::{App, Failure, LinkStatus, date_in, time_zone, today};
 
@@ -300,7 +300,8 @@ pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
                 .is_some_and(|at| date_in(&view.zone, at) == day)
         })
         .collect();
-    let found = appointments(&app.store(), day, day, &view.zone)?;
+    let kept = load(&app.store())?;
+    let found = appointments(&kept, day, day, &view.zone);
     let main = html! {
         div.top { h1 { "Today" } span.muted { (long_day_words(day)) } }
         (quick_form(&view, None, true))
@@ -337,7 +338,8 @@ pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure>
         .chain(later.iter().filter_map(|i| i.task.meta.due))
         .collect();
     let (first, last) = calendar_pages::upcoming_window(view.today);
-    let found = appointments(&app.store(), first, last, &view.zone)?;
+    let kept = load(&app.store())?;
+    let found = appointments(&kept, first, last, &view.zone);
     for appointment in &found {
         let mut day = appointment.what.first.max(first);
         while day <= appointment.what.last.min(last) {

@@ -279,3 +279,23 @@ fn odd_rules_and_records_from_elsewhere_stay_harmless() {
     let found = occurrences(&record, date(2027, 1, 1), date(2027, 1, 31), &zone("UTC"));
     assert!(found.len() <= 31 && found.iter().all(|o| o.link.is_none()));
 }
+
+#[test]
+fn a_rule_that_names_every_second_of_a_year_is_not_followed() {
+    let all = |count: u32| {
+        (0..count)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let rule = format!(
+        "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={}",
+        all(24),
+        all(60),
+        all(60)
+    );
+    let started = std::time::Instant::now();
+    let body = event(&format!("DTSTART:20270105T090000Z\nRRULE:{rule}"));
+    assert!(month(&body).len() <= 1);
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+}
