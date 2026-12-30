@@ -63,6 +63,20 @@ fn log_to(folder: &Path) {
     }
 }
 
+/// Hands a web address to the person's browser. Nothing else is opened.
+fn open_in_browser(url: &Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+    // No shell: the address is one argument, whatever it holds.
+    let opened = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url.as_str()])
+        .spawn();
+    if let Err(error) = opened {
+        tracing::warn!(%error, "a link was not opened");
+    }
+}
+
 /// The server inside the app, and what the window needs to use it.
 struct Inside {
     origin: Url,
@@ -106,6 +120,7 @@ fn serve(config: Config, picker: Picker) -> Result<Inside, Box<dyn std::error::E
             notes: keeper.clone(),
         },
     )?;
+    let calendars = app.clone();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
@@ -120,6 +135,7 @@ fn serve(config: Config, picker: Picker) -> Result<Inside, Box<dyn std::error::E
         }
     });
     // Runs until the app exits.
+    calendars.start_calendar_fetching();
     drop(client.run());
     drop(keeper.run());
     Ok(Inside { origin, key, code })
@@ -154,8 +170,14 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .min_inner_size(360.0, 480.0)
         // Its cookies and cache stay with the data, also in a test folder.
         .data_directory(web_data)
-        // Nothing but our own pages.
-        .on_navigation(move |url| url.as_str() == "about:blank" || Some(url.origin()) == origin)
+        // Nothing but our own pages. A link in an appointment opens in the browser.
+        .on_navigation(move |url| {
+            let ours = url.as_str() == "about:blank" || Some(url.origin()) == origin;
+            if !ours {
+                open_in_browser(url);
+            }
+            ours
+        })
         .on_page_load(move |window, page| {
             // The sign-in spec lets a local window show the setup code.
             if page.event() == PageLoadEvent::Finished

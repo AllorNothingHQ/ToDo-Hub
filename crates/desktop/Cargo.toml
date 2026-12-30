@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A build that can talk to a fake calendar server, for trials. Never released.
+test-server = ["todo-hub-server/test-server"]
+
 # The app exists on Windows only; elsewhere this is an empty program, so that the workspace
 # builds without a desktop's libraries.
 [[bin]]

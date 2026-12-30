@@ -148,3 +148,67 @@ details.under form { margin: 6px 0 0; }
 .fields label.check input { flex: none; min-height: 0; margin: 3px 0 0; }
 .after { margin-top: 12px; }
 @media (max-width: 720px) { details.under summary { padding: 10px 0; } .find select { max-width: 100%; } }
+
+/* Calendar. A calendar's color is only ever a bar or a dot. */
+.cal-1 { --c: var(--cal-1); } .cal-2 { --c: var(--cal-2); } .cal-3 { --c: var(--cal-3); }
+.cal-4 { --c: var(--cal-4); } .cal-5 { --c: var(--cal-5); } .cal-6 { --c: var(--cal-6); }
+.dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.dot.todo { width: 7px; height: 7px; border-radius: 2px; background: none; border: 1.5px solid var(--control); }
+.when { flex: none; width: 92px; border-left: 3px solid var(--c); border-radius: 2px; padding-left: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.steps, .switch { display: inline-flex; gap: 4px; }
+.steps .button, .switch a { padding: 5px 11px; }
+.switch { margin-left: auto; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.switch a { color: var(--text); background: var(--card); }
+.switch a.on { background: var(--accent-soft); color: var(--accent-soft-text); font-weight: 600; }
+.month { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
+.month th { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 8px 6px; text-align: left; }
+.month td { border-top: 1px solid var(--line); border-left: 1px solid var(--line); height: 104px; vertical-align: top; padding: 4px; }
+.month td:first-child { border-left: 0; }
+.month td.chosen { background: var(--hover); }
+.month .number { display: inline-block; min-width: 24px; padding: 1px 4px; border-radius: 999px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+.month .other .number { color: var(--muted); }
+.month .today .number { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.item { display: block; font-size: 12px; line-height: 1.3; margin-top: 3px; padding-left: 6px; border-left: 3px solid var(--c); border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item b { font-weight: 400; font-variant-numeric: tabular-nums; }
+a.item { color: var(--text); }
+a.item.todo { border-left: 0; padding-left: 0; }
+a.item.todo::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 4px; border: 1.5px solid var(--control); border-radius: 2px; }
+.more { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.month .dots { display: none; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.week section { min-width: 0; }
+.week h2 { margin: 0 0 6px; }
+.week .today h2 { color: var(--accent); }
+.week .row { display: block; padding: 8px; }
+.week .row .when { display: block; width: auto; margin-bottom: 2px; }
+.week .row .tick { float: left; margin: -6px 2px 0 -8px; }
+.week .row > form:not(.tick) { margin-top: 4px; }
+.week p.muted { font-size: 12.5px; }
+.account { margin-bottom: 12px; }
+.account .head { display: flex; gap: 12px; padding: 12px 14px; align-items: center; flex-wrap: wrap; }
+.account .head .body { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.account > .message { margin: 0 14px 12px; }
+.account ul { list-style: none; margin: 0; padding: 0; }
+.account li { border-top: 1px solid var(--line); padding: 8px 14px; }
+.choice { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.choice .show { display: flex; gap: 8px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.choice .show input { min-height: 0; }
+.top form.push { margin-left: auto; }
+
+@media (max-width: 1000px) and (min-width: 721px) {
+  .week { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .week { display: block; }
+  .week section { margin-bottom: 12px; }
+  .month th { text-align: center; padding: 6px 0; }
+  .month td { height: 52px; padding: 2px; text-align: center; }
+  .month .number { display: block; width: 28px; margin: 0 auto; padding: 4px 0; }
+  .month .items { display: none; }
+  .month .dots { display: flex; gap: 3px; justify-content: center; margin-top: 3px; }
+  .month .dots .dot { width: 7px; height: 7px; }
+  .steps .button, .switch a { padding: 11px 12px; min-height: 44px; }
+  .switch { margin-left: 0; }
+  .when { width: 76px; }
+}
+@media (min-width: 721px) { .week .row .title, .week .meta { font-size: 12.5px; } }
