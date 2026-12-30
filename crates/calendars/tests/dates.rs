@@ -9,7 +9,10 @@ fn zone(name: &str) -> TimeZone {
 }
 
 fn ics(body: &str) -> String {
-    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}END:VCALENDAR\r\n", body.replace('\n', "\r\n"))
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}END:VCALENDAR\r\n",
+        body.replace('\n', "\r\n")
+    )
 }
 
 fn event(lines: &str) -> String {
@@ -74,7 +77,9 @@ fn other_time_zones_move_the_day() {
 
 #[test]
 fn zone_names_of_other_programs_and_unknown_ones() {
-    let windows = month(&event("DTSTART;TZID=\"Eastern Standard Time\":20270105T230000"));
+    let windows = month(&event(
+        "DTSTART;TZID=\"Eastern Standard Time\":20270105T230000",
+    ));
     assert_eq!(windows[0].first, date(2027, 1, 6));
     let path = month(&event(
         "DTSTART;TZID=/example.org/2027/America/New_York:20270105T230000",
@@ -95,7 +100,10 @@ fn several_days_and_an_end_at_midnight() {
     let several = month(&event(
         "DTSTART;TZID=Europe/Berlin:20270105T180000\nDTEND;TZID=Europe/Berlin:20270107T090000",
     ));
-    assert_eq!((several[0].first, several[0].last), (date(2027, 1, 5), date(2027, 1, 7)));
+    assert_eq!(
+        (several[0].first, several[0].last),
+        (date(2027, 1, 5), date(2027, 1, 7))
+    );
     let midnight = month(&event(
         "DTSTART;TZID=Europe/Berlin:20270105T220000\nDTEND;TZID=Europe/Berlin:20270106T000000",
     ));
@@ -112,7 +120,9 @@ fn several_days_and_an_end_at_midnight() {
 
 #[test]
 fn repeats_with_count_until_and_skipped_dates() {
-    let count = month(&event("DTSTART;VALUE=DATE:20270104\nRRULE:FREQ=WEEKLY;COUNT=3"));
+    let count = month(&event(
+        "DTSTART;VALUE=DATE:20270104\nRRULE:FREQ=WEEKLY;COUNT=3",
+    ));
     assert_eq!(january(&count), [4, 11, 18]);
     let until = month(&event(
         "DTSTART;TZID=Europe/Berlin:20270104T100000\nRRULE:FREQ=DAILY;UNTIL=20270107T090000Z\nEXDATE;TZID=Europe/Berlin:20270105T100000",
@@ -135,7 +145,8 @@ fn repeats_with_count_until_and_skipped_dates() {
 
 #[test]
 fn moved_and_cancelled_dates() {
-    let series = "DTSTART;TZID=Europe/Berlin:20270104T100000\nRRULE:FREQ=WEEKLY;COUNT=4\nSUMMARY:Class";
+    let series =
+        "DTSTART;TZID=Europe/Berlin:20270104T100000\nRRULE:FREQ=WEEKLY;COUNT=4\nSUMMARY:Class";
     let moved = "RECURRENCE-ID;TZID=Europe/Berlin:20270111T100000\nDTSTART;TZID=Europe/Berlin:20270113T150000\nSUMMARY:Class moved";
     let gone = "RECURRENCE-ID:20270118T090000Z\nDTSTART;TZID=Europe/Berlin:20270118T100000\nSTATUS:CANCELLED";
     let body = event(series) + &event(moved) + &event(gone);
@@ -148,16 +159,31 @@ fn moved_and_cancelled_dates() {
     assert_eq!(into.len(), 1);
     // Invited to one date of a series only.
     assert_eq!(month(&event(moved)).len(), 1);
-    assert!(parse(&ics(&event("DTSTART;VALUE=DATE:20270104\nSTATUS:CANCELLED"))).is_none());
+    assert!(
+        parse(&ics(&event(
+            "DTSTART;VALUE=DATE:20270104\nSTATUS:CANCELLED"
+        )))
+        .is_none()
+    );
 }
 
 #[test]
 fn clock_changes_keep_the_wall_time() {
     // Europe goes to summer time on 28 March 2027, the United States on 14 March.
     let weekly = event("DTSTART;TZID=Europe/Berlin:20270321T090000\nRRULE:FREQ=WEEKLY;COUNT=2");
-    let at_home = seen(&weekly, date(2027, 3, 1), date(2027, 4, 30), "Europe/Berlin");
+    let at_home = seen(
+        &weekly,
+        date(2027, 3, 1),
+        date(2027, 4, 30),
+        "Europe/Berlin",
+    );
     assert!(at_home.iter().all(|o| o.start == Some(time(9, 0, 0, 0))));
-    let abroad = seen(&weekly, date(2027, 3, 1), date(2027, 4, 30), "America/New_York");
+    let abroad = seen(
+        &weekly,
+        date(2027, 3, 1),
+        date(2027, 4, 30),
+        "America/New_York",
+    );
     let starts: Vec<_> = abroad.iter().filter_map(|o| o.start).collect();
     assert_eq!(starts, [time(4, 0, 0, 0), time(3, 0, 0, 0)]);
     // A time the clock skips moves on by the gap.
@@ -197,7 +223,12 @@ fn text_links_and_bad_input() {
     assert_eq!(found[0].title, "Lunch, then <b>walk</b>");
     assert_eq!(found[0].place, "Café");
     assert_eq!(found[0].link.as_deref(), Some("https://example.org/a"));
-    for url in ["javascript:alert(1)", "file:///etc/passwd", "https://x y", "HTTPS://"] {
+    for url in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://x y",
+        "HTTPS://",
+    ] {
         let found = month(&event(&format!("URL:{url}\nDTSTART;VALUE=DATE:20270105")));
         assert_eq!(found[0].link, None, "{url}");
     }
@@ -217,6 +248,8 @@ fn text_links_and_bad_input() {
     )));
     assert!(long[0].title.chars().count() <= 500);
     // A span of centuries is cut.
-    let endless = month(&event("DTSTART;VALUE=DATE:19000101\nDTEND;VALUE=DATE:99991231"));
+    let endless = month(&event(
+        "DTSTART;VALUE=DATE:19000101\nDTEND;VALUE=DATE:99991231",
+    ));
     assert!(endless.len() <= 1);
 }

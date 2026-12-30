@@ -289,13 +289,17 @@ impl Event {
         let end = self
             .get("DTEND")
             .and_then(|p| moments(p, zones).into_iter().next());
-        let lasts = self
-            .get("DURATION")
-            .and_then(|p| duration(p.value.trim()));
+        let lasts = self.get("DURATION").and_then(|p| duration(p.value.trim()));
         let length = match (&start, end) {
             (When::Day(first), Some(When::Day(end))) => i64::from((end - *first).get_days()),
             (When::Day(_), _) => lasts.map_or(1, |seconds| seconds / 86_400),
-            (When::At { local, zone }, Some(When::At { local: to, zone: to_zone })) => {
+            (
+                When::At { local, zone },
+                Some(When::At {
+                    local: to,
+                    zone: to_zone,
+                }),
+            ) => {
                 // Two zones give the true length; a floating pair is compared as written.
                 let reader = TimeZone::UTC;
                 let from = instant(*local, zone.as_deref(), &reader)?;
@@ -389,8 +393,14 @@ pub fn parse(source: &str) -> Option<Record> {
                 .filter(|rule| rule.len() <= MAX_RULE)
                 .take(MAX_RULES)
                 .collect();
-            record.extra = event.all("RDATE").flat_map(|p| moments(p, &zones)).collect();
-            record.skipped = event.all("EXDATE").flat_map(|p| moments(p, &zones)).collect();
+            record.extra = event
+                .all("RDATE")
+                .flat_map(|p| moments(p, &zones))
+                .collect();
+            record.skipped = event
+                .all("EXDATE")
+                .flat_map(|p| moments(p, &zones))
+                .collect();
             record.extra.truncate(MAX_DATES);
             record.skipped.truncate(MAX_DATES);
         }

@@ -16,6 +16,7 @@ test-server = []
 
 [dependencies]
 chrono = { version = "0.4", default-features = false }
+data-encoding = "2.6"
 http = "1"
 jiff = { version = "0.2", features = ["serde"] }
 roxmltree = "0.21"
