@@ -2,7 +2,7 @@
 
 Read this before you change a screen. If a change needs something this file does not cover, add the rule here first, then build it.
 
-Status: draft. The mockups in `docs/mockups/index.html` follow these rules and wait for approval.
+Status: approved 2026-12-30. The mockups in `docs/mockups/index.html` follow these rules.
 
 ## Reference
 

@@ -7,6 +7,10 @@ services:
     # This computer only. Change to "20190:20190" to open it to your network.
     ports: ["127.0.0.1:20190:20190"]
     volumes: ["data:/data"]
+    environment:
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      TZ: ${TZ:-UTC}
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_READ_SEARCH, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]

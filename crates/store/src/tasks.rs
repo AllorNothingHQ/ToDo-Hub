@@ -132,7 +132,13 @@ impl Store {
             .query_map([id], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for task in tasks {
-            write(&tx, &self.device, "tasks", &task, &[("list_id", Value::Null)])?;
+            write(
+                &tx,
+                &self.device,
+                "tasks",
+                &task,
+                &[("list_id", Value::Null)],
+            )?;
         }
         let fields = [("deleted_at", Value::Integer(now_ms()))];
         write(&tx, &self.device, "lists", id, &fields)?;
@@ -244,7 +250,13 @@ impl Store {
                 |row| row.get(0),
             )?;
             if exists {
-                write(&tx, &self.device, "tasks", &next_id, &[("deleted_at", Value::Null)])?;
+                write(
+                    &tx,
+                    &self.device,
+                    "tasks",
+                    &next_id,
+                    &[("deleted_at", Value::Null)],
+                )?;
             } else {
                 let data = TaskData {
                     due_date: Some(next_due),

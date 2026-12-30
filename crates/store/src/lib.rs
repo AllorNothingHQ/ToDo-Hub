@@ -99,9 +99,11 @@ impl Store {
     pub fn setting(&self, name: &str) -> Result<Option<String>> {
         Ok(self
             .db
-            .query_row("SELECT value FROM settings WHERE name = ?1", [name], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM settings WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 
@@ -151,7 +153,9 @@ pub(crate) fn write(
         [id],
     )? == 1;
     // Never the same or an older stamp twice, even if the clock steps back.
-    let last: i64 = tx.query_row("SELECT IFNULL(MAX(at), 0) FROM changes", [], |row| row.get(0))?;
+    let last: i64 = tx.query_row("SELECT IFNULL(MAX(at), 0) FROM changes", [], |row| {
+        row.get(0)
+    })?;
     let at = now_ms().max(last + 1);
     for (field, value) in fields {
         let changed = tx.execute(

@@ -36,9 +36,8 @@ impl Store {
 
     /// The account first login sets: the one named `preferred`, or else the oldest admin.
     fn first_user(&self, preferred: &str) -> Result<Option<User>> {
-        let sql = format!(
-            "{ACTIVE} AND role = 'admin' ORDER BY username <> ?1, created_at, id LIMIT 1"
-        );
+        let sql =
+            format!("{ACTIVE} AND role = 'admin' ORDER BY username <> ?1, created_at, id LIMIT 1");
         Ok(self.db.query_row(&sql, [preferred], read).optional()?)
     }
 
@@ -77,7 +76,10 @@ impl Store {
             return Ok(None);
         };
         let tx = self.transaction()?;
-        tx.execute("UPDATE users SET password_hash = '' WHERE id = ?1", [&user.id])?;
+        tx.execute(
+            "UPDATE users SET password_hash = '' WHERE id = ?1",
+            [&user.id],
+        )?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
         tx.commit()?;
         Ok(Some(user.username))

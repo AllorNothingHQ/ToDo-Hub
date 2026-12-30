@@ -35,7 +35,11 @@ fn quick_entry_reads_dates() {
         ("x 2027-03-01", date(2027, 3, 1)),
     ] {
         let quick = parse_quick(text, TODAY);
-        assert_eq!((quick.title.as_str(), quick.due_date), ("x", Some(due)), "{text}");
+        assert_eq!(
+            (quick.title.as_str(), quick.due_date),
+            ("x", Some(due)),
+            "{text}"
+        );
     }
 }
 
@@ -49,7 +53,11 @@ fn quick_entry_reads_times_and_a_time_alone_means_today() {
     ] {
         let quick = parse_quick(text, TODAY);
         assert_eq!(quick.due_time, Some(at), "{text}");
-        assert_eq!((quick.title.as_str(), quick.due_date), ("x", Some(TODAY)), "{text}");
+        assert_eq!(
+            (quick.title.as_str(), quick.due_date),
+            ("x", Some(TODAY)),
+            "{text}"
+        );
     }
 }
 
@@ -64,7 +72,11 @@ fn quick_entry_keeps_words_that_are_not_a_due_date() {
         "Call 25:00 and 31 February",
     ] {
         let quick = parse_quick(text, TODAY);
-        assert_eq!((quick.title.as_str(), quick.due_date), (text, None), "{text}");
+        assert_eq!(
+            (quick.title.as_str(), quick.due_date),
+            (text, None),
+            "{text}"
+        );
     }
     let quick = parse_quick("Move Monday meeting notes to Friday", TODAY);
     assert_eq!(quick.title, "Move meeting notes to Friday");
@@ -115,7 +127,13 @@ fn a_monthly_repeat_keeps_its_day_of_the_month() {
 
 #[test]
 fn a_repeat_survives_being_stored() {
-    for text in ["every day", "every 2 weeks", "every weekday", "every month", "every year"] {
+    for text in [
+        "every day",
+        "every 2 weeks",
+        "every weekday",
+        "every month",
+        "every year",
+    ] {
         let rule = repeat(text).anchored(date(2027, 1, 31));
         assert_eq!(Repeat::from_code(&rule.code()), Some(rule), "{text}");
         assert_eq!(rule.words().to_lowercase(), text);
@@ -134,5 +152,8 @@ fn due_dates_are_short_words() {
     assert_eq!(words(date(2027, 1, 8)), "Friday");
     assert_eq!(words(date(2027, 1, 14)), "14 January");
     assert_eq!(words(date(2028, 1, 14)), "14 January 2028");
-    assert_eq!(due_words(TODAY, Some(time(14, 0, 0, 0)), TODAY), "Today 14:00");
+    assert_eq!(
+        due_words(TODAY, Some(time(14, 0, 0, 0)), TODAY),
+        "Today 14:00"
+    );
 }
