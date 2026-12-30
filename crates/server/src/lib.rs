@@ -142,8 +142,8 @@ pub fn reset_password(config: &Config) -> anyhow::Result<()> {
     );
     let store = open_store(&config.data_dir)?;
     match store.unclaim(&config.auth_username)? {
-        Some(name) => println!(
-            "Password cleared for {name:?} and all its sessions ended. The server log shows a new setup code."
+        Some(_) => println!(
+            "Password cleared and all sessions ended. The server log shows a new setup code."
         ),
         None => println!("There is no account yet."),
     }
