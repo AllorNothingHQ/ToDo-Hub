@@ -198,6 +198,8 @@ async fn reset_password_brings_the_setup_code_back() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    // The account name stays out of logs that keep what the command prints.
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("sample"));
     assert_eq!(visitor.get("/").await.location(), "/setup");
     assert_ne!(site.code(), first);
 }
