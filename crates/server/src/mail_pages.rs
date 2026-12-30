@@ -56,6 +56,25 @@ fn when(record: &todo_hub_calendars::Record, today: Date, zone: &TimeZone) -> Op
         })
 }
 
+/// A cancellation says no date of its own: the one it asks to cancel is shown.
+fn cancelled(
+    find: &Find,
+    target: &todo_hub_calendars::Record,
+    today: Date,
+    zone: &TimeZone,
+) -> Option<When> {
+    let mut at = when(target, today, zone)?;
+    // One date of a series.
+    match &find.date {
+        Some(todo_hub_calendars::When::Day(day)) => (at.day, at.time) = (*day, None),
+        Some(todo_hub_calendars::When::At { local, .. }) => {
+            (at.day, at.time) = (local.date(), Some(local.time()));
+        }
+        None => {}
+    }
+    (at.day >= today).then_some(at)
+}
+
 /// The finds that wait, the soonest first. Past ones and invitations that a linked calendar has
 /// are left out.
 fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(Item, When)>> {
@@ -66,7 +85,12 @@ fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(I
         if find.kind == Kind::Invite && find.target.is_none() && linked.contains(&find.key) {
             continue;
         }
-        let Some(at) = when(&find.record, today, zone) else {
+        let target = find.target.as_ref().and_then(|id| kept.finds.get(id));
+        let at = match target.filter(|_| find.cancels) {
+            Some(target) => cancelled(find, &target.record, today, zone),
+            None => when(&find.record, today, zone),
+        };
+        let Some(at) = at else {
             continue;
         };
         let same = items.iter_mut().find(|(item, _)| {
@@ -79,10 +103,7 @@ fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(I
             item.ids.push(id.clone());
             continue;
         }
-        let replaces = find
-            .target
-            .as_ref()
-            .and_then(|target| kept.finds.get(target))
+        let replaces = target
             .and_then(Find::instance)
             .map(|instance| instance.title.clone());
         items.push((

@@ -331,3 +331,44 @@ async fn a_linked_calendar_wins_over_its_invitation_and_its_password_waits_for_t
     assert!(upcoming.contains("Only in mail"));
     assert!(upcoming.contains("Home things"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_or_cancellation_by_a_stranger_waits_on_the_review_screen() {
+    const MALLORY: &str = "Mallory <mallory@example.net>";
+    let fake = mail_fake();
+    fake.put(
+        "one@example.com",
+        &invitation(SAM, "u1", "Planning talk", 1, 0, "REQUEST"),
+    );
+    fake.put(
+        "one@example.com",
+        &invitation(SAM, "u2", "Review round", 2, 0, "REQUEST"),
+    );
+    let site = site(&fake);
+    let mut visitor = site.claimed().await;
+    add(&mut visitor, "google", "one@example.com", &SECRET).await;
+    fake.put(
+        "one@example.com",
+        &invitation(MALLORY, "u1", "Planning talk", 1, 5, "CANCEL"),
+    );
+    fake.put(
+        "one@example.com",
+        &invitation(MALLORY, "u2", "Somewhere else", 4, 5, "REQUEST"),
+    );
+    visitor.post("/calendars/refresh", &[("back", "/")]).await;
+
+    let review = visitor.get("/review").await.body;
+    assert!(review.contains("Cancels Planning talk"), "{review}");
+    assert!(review.contains("Changes Review round"), "{review}");
+    assert!(review.contains("Cancel it") && review.contains("mallory@example.net"));
+    let upcoming = visitor.get("/upcoming").await.body;
+    assert!(upcoming.contains("Planning talk") && upcoming.contains("Review round"));
+    assert!(!upcoming.contains("Somewhere else"));
+
+    // Only a click makes it count. The cancellation is the sooner one.
+    let accept = action(&review, "/review/", "/add");
+    visitor.post(&accept, &[]).await;
+    let upcoming = visitor.get("/upcoming").await.body;
+    assert!(!upcoming.contains("Planning talk"), "{upcoming}");
+    assert!(upcoming.contains("Review round"));
+}
