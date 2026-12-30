@@ -23,6 +23,7 @@ pub use widget::Widget;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -115,6 +116,9 @@ pub struct App {
     mailing: calendars::Fetching,
     google_endpoints: Endpoints,
     google: google::Google,
+    /// Grows with each change made in the widget or from a notification, so that the main
+    /// window reads its page again.
+    elsewhere: AtomicI64,
     /// Set when this server is the inside of the Windows app.
     desktop: Option<Desktop>,
 }
@@ -178,6 +182,7 @@ impl App {
             mailing: Default::default(),
             google_endpoints: config.google,
             google: Default::default(),
+            elsewhere: AtomicI64::new(0),
             desktop,
         });
         app.ensure_setup_code()?;
@@ -186,6 +191,13 @@ impl App {
 
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes a form sent from the widget.
+    fn came_from(&self, back: Option<&str>) {
+        if back == Some("/widget") {
+            self.elsewhere.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// While the account has no password, a setup code is waiting. Read from the database every

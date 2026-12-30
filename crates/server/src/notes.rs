@@ -474,6 +474,7 @@ pub async fn set_done(
     } else {
         return Ok((StatusCode::CONFLICT, "Writing to the vault is off.").into_response());
     }
+    app.came_from(form.back.as_deref());
     if headers.contains_key("x-aon-request") {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }

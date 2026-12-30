@@ -1,6 +1,7 @@
 //! The pages. maud escapes everything that is not written here.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::Extension;
 use axum::extract::{Path, Query, State};
@@ -626,7 +627,7 @@ pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failu
         .as_ref()
         .map_or(0, |desktop| desktop.notes.status().revision);
     Ok(Json(Version {
-        version: store.remote_version()? + noted,
+        version: store.remote_version()? + noted + app.elsewhere.load(Ordering::Relaxed),
         calendars: format!("{}/{}", store.calendar_rev()?, app.google_revision()),
         sync: status.and_then(|status| status.line(&zone)),
     }))

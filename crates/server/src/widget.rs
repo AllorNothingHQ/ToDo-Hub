@@ -65,7 +65,9 @@ impl App {
     pub fn finish_task(&self, id: &str) -> anyhow::Result<()> {
         let store = self.store();
         let day = crate::today(&crate::time_zone(&store)?);
-        Ok(store.set_done(id, true, day)?)
+        store.set_done(id, true, day)?;
+        self.came_from(Some("/widget"));
+        Ok(())
     }
 
     /// The look the person chose: "light", "dark" or empty for the system's.
