@@ -1,0 +1,16 @@
+name: todo-hub
+services:
+  todo-hub:
+    build: .
+    image: todo-hub:dev
+    container_name: todo-hub-dev
+    # This computer only. Change to "20190:20190" to open it to your network.
+    ports: ["127.0.0.1:20190:20190"]
+    volumes: ["data:/data"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    restart: unless-stopped
+volumes:
+  data:
