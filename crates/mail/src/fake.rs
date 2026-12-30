@@ -2,6 +2,7 @@
 //! to, so that a test can show that ToDo-Hub never asked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -435,4 +436,22 @@ pub fn letter(from: &str, subject: &str, body: &str) -> String {
 /// The written form of a day, as `14 January`.
 pub fn spoken(days: i64) -> String {
     day(days).strftime("%-d %B").to_string()
+}
+
+/// A password in the shape Apple gives them, new at every call, so that none is written down.
+pub fn password() -> String {
+    let random = RandomState::new();
+    let groups: Vec<String> = (0..4u32)
+        .map(|group| {
+            let mut number = random.hash_one(group);
+            (0..4)
+                .map(|_| {
+                    let letter = char::from(b'a' + (number % 26) as u8);
+                    number /= 26;
+                    letter
+                })
+                .collect()
+        })
+        .collect();
+    groups.join("-")
 }

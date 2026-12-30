@@ -1,18 +1,19 @@
 //! The IMAP client against a fake server: what it asks, that it changes nothing, and what it
 //! makes of a bad server. All data is invented.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-use todo_hub_mail::fake::{Fake, Mode, letter};
+use todo_hub_mail::fake::{Fake, Mode, letter, password};
 use todo_hub_mail::{Cursor, Error, Rules, Session, Source, read_folder};
 
 const ADDRESS: &str = "someone@example.com";
-const PASSWORD: &str = "invented app words";
+/// Invented for each run.
+static PASSWORD: LazyLock<String> = LazyLock::new(password);
 
 fn fake() -> Fake {
     let fake = Fake::start();
-    fake.account(ADDRESS, PASSWORD);
+    fake.account(ADDRESS, &PASSWORD);
     fake
 }
 
@@ -29,7 +30,7 @@ fn read(fake: &Fake, known: Option<Cursor>, days: u32) -> Result<(Vec<String>, C
     let mut session = Session::open(
         Source::Google,
         ADDRESS,
-        PASSWORD,
+        &PASSWORD,
         &Rules::test(fake.address),
     )?;
     let mut subjects = Vec::new();
@@ -121,9 +122,14 @@ fn a_bad_password_a_dead_server_and_nonsense_are_errors() {
     let fake = fake();
     fake.put(ADDRESS, &mail(1));
     let rules = Rules::test(fake.address);
-    let refused = Session::open(Source::Google, ADDRESS, "other words", &rules);
+    let refused = Session::open(Source::Google, ADDRESS, &password(), &rules);
     assert_eq!(refused.err(), Some(Error::Refused));
-    let unsendable = Session::open(Source::Google, ADDRESS, "a\r\nt9 LOGOUT", &rules);
+    let unsendable = Session::open(
+        Source::Google,
+        ADDRESS,
+        &format!("{}\r\nt9 LOGOUT", password()),
+        &rules,
+    );
     assert_eq!(unsendable.err(), Some(Error::Unusable));
     for (mode, error) in [
         (Mode::Down, Error::Unreachable),
@@ -141,10 +147,10 @@ fn a_bad_password_a_dead_server_and_nonsense_are_errors() {
 #[test]
 fn an_apple_mailbox_is_also_tried_by_its_name() {
     let fake = Fake::start();
-    fake.account("someone", PASSWORD);
+    fake.account("someone", &PASSWORD);
     let rules = Rules::test(fake.address);
-    assert!(Session::open(Source::Apple, "someone@icloud.com", PASSWORD, &rules).is_ok());
-    assert!(Session::open(Source::Google, "someone@icloud.com", PASSWORD, &rules).is_err());
+    assert!(Session::open(Source::Apple, "someone@icloud.com", &PASSWORD, &rules).is_ok());
+    assert!(Session::open(Source::Google, "someone@icloud.com", &PASSWORD, &rules).is_err());
 }
 
 #[test]
@@ -160,10 +166,10 @@ fn the_password_goes_only_to_a_server_with_a_good_certificate() {
         .with_single_cert(vec![certificate.clone()], key)
         .unwrap();
     let fake = Fake::start_tls(Arc::new(config));
-    fake.account(ADDRESS, PASSWORD);
+    fake.account(ADDRESS, &PASSWORD);
     let open = |roots: Vec<_>, name: &str| {
         let rules = Rules::test_tls(fake.address, roots, name);
-        Session::open(Source::Google, ADDRESS, PASSWORD, &rules).map(Session::logout)
+        Session::open(Source::Google, ADDRESS, &PASSWORD, &rules).map(Session::logout)
     };
     open(vec![certificate.clone()], "imap.example.com").unwrap();
     assert_eq!(fake.commands(), ["LOGIN", "LOGOUT"]);

@@ -9,7 +9,7 @@ use common::{Site, Visitor};
 use todo_hub_calendars::Rules as CalendarRules;
 use todo_hub_calendars::fake::Fake as Calendars;
 use todo_hub_mail::Rules;
-use todo_hub_mail::fake::{Fake, Mode, hotel, invitation, letter, spoken, train};
+use todo_hub_mail::fake::{Fake, Mode, hotel, invitation, letter, password, spoken, train};
 
 static SECRET: LazyLock<String> =
     LazyLock::new(|| format!("appwords{}", std::process::id()).repeat(2));
@@ -57,7 +57,7 @@ fn action(page: &str, start: &str, end: &str) -> String {
     page.split("action=\"")
         .filter_map(|rest| rest.split('"').next())
         .find(|path| path.starts_with(start) && path.ends_with(end))
-        .unwrap_or_else(|| panic!("no form {start}…{end} in {page}"))
+        .unwrap_or_else(|| panic!("no form {start}…{end}"))
         .to_owned()
 }
 
@@ -220,14 +220,15 @@ async fn a_refused_password_and_a_dead_server_add_nothing_and_say_why() {
     let fake = mail_fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
-    let answer = add(&mut visitor, "google", "one@example.com", "wrongwords").await;
+    let wrong = password();
+    let answer = add(&mut visitor, "google", "one@example.com", &wrong).await;
     assert_eq!(answer.status.as_u16(), 422);
     assert!(
         answer.body.contains("does not take the sign-in"),
         "{}",
         answer.body
     );
-    assert!(!answer.body.contains("wrongwords"));
+    assert!(!answer.body.contains(&wrong));
     fake.mode(Mode::Down);
     let answer = add(&mut visitor, "google", "one@example.com", &SECRET).await;
     assert!(answer.body.contains("not reachable"), "{}", answer.body);
@@ -271,10 +272,10 @@ async fn later_failures_keep_the_appointments_and_a_refused_password_stops_the_t
     // One broken mailbox holds up no other.
     fake.mode(Mode::Good);
     add(&mut visitor, "google", "two@example.com", &SECRET).await;
-    fake.account("one@example.com", "changedwords");
+    fake.account("one@example.com", &password());
     visitor.post("/calendars/refresh", &[("back", "/")]).await;
     let accounts = visitor.get("/accounts").await.body;
-    assert!(accounts.contains("does not take the sign-in"), "{accounts}");
+    assert!(accounts.contains("does not take the sign-in"));
     let logins = fake.commands().iter().filter(|c| *c == "LOGIN").count();
     visitor.post("/calendars/refresh", &[("back", "/")]).await;
     let now = fake.commands().iter().filter(|c| *c == "LOGIN").count();
@@ -322,7 +323,7 @@ async fn a_linked_calendar_wins_over_its_invitation_and_its_password_waits_for_t
 
     let accounts = visitor.get("/accounts").await.body;
     let account = site.store().calendar_accounts().unwrap()[0].id.clone();
-    assert!(accounts.contains("/accounts/mail/reuse"), "{accounts}");
+    assert!(accounts.contains("/accounts/mail/reuse"));
     let answer = visitor
         .post("/accounts/mail/reuse", &[("account", &account)])
         .await;
