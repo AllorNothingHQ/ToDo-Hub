@@ -22,6 +22,7 @@ async fn main() -> anyhow::Result<()> {
     let app = App::open(Config::from_env()?, |code| {
         tracing::info!("First login: setup code {code}");
     })?;
+    app.start_calendar_fetching();
     let listener = TcpListener::bind(address)
         .await
         .with_context(|| format!("cannot listen on {address}"))?;

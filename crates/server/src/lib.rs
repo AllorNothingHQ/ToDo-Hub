@@ -3,6 +3,8 @@
 mod actions;
 mod api;
 mod auth;
+mod calendar_pages;
+mod calendars;
 mod desktop;
 mod notes;
 mod pages;
@@ -15,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
-use aon_signin::{Limiter, Proxies, SetupCode};
+use aon_signin::{Limiter, Proxies, Sealer, SetupCode, key_path};
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -24,6 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use todo_hub_calendars::Rules;
 use todo_hub_store::Store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -45,6 +48,8 @@ pub struct Config {
     pub auth_username: String,
     pub trusted_proxies: String,
     pub cors_origins: String,
+    /// Where calendar passwords may be sent.
+    pub calendars: Rules,
 }
 
 impl Config {
@@ -70,6 +75,7 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_USERNAME.to_owned()),
             trusted_proxies: var("TRUSTED_PROXIES").unwrap_or_default(),
             cors_origins: var("CORS_ORIGINS").unwrap_or_default(),
+            calendars: Rules::from_env(),
         })
     }
 }
@@ -84,6 +90,11 @@ pub struct App {
     auth_username: String,
     hashing: Arc<Semaphore>,
     pairing: Mutex<api::Pairing>,
+    /// Seals calendar passwords with the key file in the data folder.
+    sealer: Sealer,
+    calendars: Rules,
+    /// Held during a fetch, so that two never run at once.
+    fetching: Mutex<()>,
     /// Set when this server is the inside of the Windows app.
     desktop: Option<Desktop>,
 }
@@ -114,6 +125,13 @@ impl App {
     ) -> anyhow::Result<Arc<Self>> {
         let store = open_store(&config.data_dir)?;
         store.ensure_first_user(&config.auth_username)?;
+        // Here and not in `open_store`: a command run as another user must not make the file.
+        let key = key_path("", &config.data_dir, None);
+        let sealer = Sealer::from_file(&key)
+            .with_context(|| format!("cannot read or make {}", key.display()))?;
+        if sealer.created() {
+            tracing::info!(file = %key.display(), "made a new key file; back it up with the data");
+        }
         let (proxies, bad) = Proxies::parse(&config.trusted_proxies);
         if !bad.is_empty() {
             tracing::warn!(?bad, "TRUSTED_PROXIES: not an address or network");
@@ -133,6 +151,9 @@ impl App {
             auth_username: config.auth_username,
             hashing: Arc::new(Semaphore::new(HASHES_AT_ONCE)),
             pairing: Mutex::default(),
+            sealer,
+            calendars: config.calendars,
+            fetching: Mutex::default(),
             desktop,
         });
         app.ensure_setup_code()?;
@@ -235,6 +256,17 @@ pub fn router(app: Arc<App>) -> Router {
     let signed_in = Router::new()
         .route("/", get(pages::today_page))
         .route("/upcoming", get(pages::upcoming_page))
+        .route("/calendar", get(calendar_pages::calendar_page))
+        .route(
+            "/accounts",
+            get(calendar_pages::accounts_page).post(calendar_pages::add_account),
+        )
+        .route(
+            "/accounts/{id}/remove",
+            post(calendar_pages::remove_account),
+        )
+        .route("/calendars/refresh", post(calendar_pages::refresh))
+        .route("/calendars/{id}", post(calendar_pages::choose))
         .route("/lists", get(pages::inbox_page).post(actions::add_list))
         .route(
             "/lists/{id}",

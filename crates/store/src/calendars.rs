@@ -218,9 +218,9 @@ impl Store {
     }
 
     pub fn known_calendars(&self, account: &str) -> Result<Vec<KnownCalendar>> {
-        let mut query = self
-            .db
-            .prepare("SELECT id, href, marker FROM calendars WHERE account_id = ?1 ORDER BY href")?;
+        let mut query = self.db.prepare(
+            "SELECT id, href, marker FROM calendars WHERE account_id = ?1 ORDER BY href",
+        )?;
         let calendars: Vec<(String, String, Option<String>)> = query
             .query_map([account], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -257,7 +257,10 @@ impl Store {
              WHERE id = ?1 AND (problem <> '' OR paused)",
             [account],
         )? > 0;
-        let ids: HashSet<String> = found.iter().map(|c| calendar_id(account, &c.href)).collect();
+        let ids: HashSet<String> = found
+            .iter()
+            .map(|c| calendar_id(account, &c.href))
+            .collect();
         let old: Vec<String> = tx
             .prepare("SELECT id FROM calendars WHERE account_id = ?1")?
             .query_map([account], |row| row.get(0))?
@@ -512,7 +515,11 @@ impl Store {
                 params![calendar.id, calendar.account_id, calendar.name],
             )?;
         }
-        for event in snapshot.events.iter().filter(|e| e.record.len() <= MAX_RECORD) {
+        for event in snapshot
+            .events
+            .iter()
+            .filter(|e| e.record.len() <= MAX_RECORD)
+        {
             tx.execute(
                 "INSERT OR REPLACE INTO calendar_events (calendar_id, href, etag, record)
                  VALUES (?1, ?2, '', ?3)",

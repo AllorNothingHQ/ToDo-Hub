@@ -7,7 +7,7 @@ use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
-use crate::ics::{Instance, Record, When, instant};
+use crate::ics::{Instance, MAX_DAYS, Record, When, instant, safe_link};
 use crate::zones;
 
 /// Dates of one series looked at, at most, also those before the window.
@@ -49,15 +49,19 @@ fn place(
     to: Date,
     reader: &TimeZone,
 ) -> Option<Occurrence> {
+    // A record may come from another computer: its numbers and link are checked again.
+    let length = what.length.clamp(0, MAX_DAYS * 86_400);
     let (first, last, begins, ends) = match start {
         When::Day(day) => {
-            let last = day.checked_add((what.length.max(1) - 1).days()).ok()?;
+            let last = day
+                .checked_add((length.clamp(1, MAX_DAYS) - 1).days())
+                .ok()?;
             (*day, last, None, None)
         }
         When::At { local, zone } => {
             let at = instant(*local, zone.as_deref(), reader)?;
             let start = at.to_zoned(reader.clone());
-            let end = Timestamp::from_second(at.as_second().checked_add(what.length)?)
+            let end = Timestamp::from_second(at.as_second().checked_add(length)?)
                 .ok()?
                 .to_zoned(reader.clone());
             let mut last = end.date();
@@ -65,7 +69,7 @@ fn place(
             if last > start.date() && end.time() == Time::midnight() {
                 last = last.yesterday().ok()?;
             }
-            let ends = (what.length > 0).then(|| end.time());
+            let ends = (length > 0).then(|| end.time());
             (start.date(), last, Some(start.time()), ends)
         }
     };
@@ -76,7 +80,7 @@ fn place(
         end: ends,
         title: what.title.clone(),
         place: what.place.clone(),
-        link: what.link.clone(),
+        link: what.link.as_deref().and_then(safe_link),
     })
 }
 
@@ -207,9 +211,10 @@ pub fn occurrences(record: &Record, from: Date, to: Date, reader: &TimeZone) -> 
             main.length
         } else {
             main.length / 86_400
-        };
+        }
+        .clamp(0, MAX_DAYS);
         let early = from.saturating_sub((days + 2).days());
-        for rule in &record.rules {
+        for rule in record.rules.iter().take(4) {
             let Some(rule) = wall_rule(rule, zone, all_day, reader) else {
                 continue;
             };

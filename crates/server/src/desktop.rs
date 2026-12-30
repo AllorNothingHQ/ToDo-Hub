@@ -23,6 +23,8 @@ pub trait Link: Send + Sync {
     /// Connects to a server with a pairing code. Blocks. The error is for the person to read.
     fn connect(&self, address: &str, code: &str, name: &str) -> Result<(), String>;
     fn disconnect(&self) -> Result<(), String>;
+    /// Asks the connected server to fetch its calendars now. Blocks.
+    fn refresh_calendars(&self) {}
 }
 
 #[derive(Debug, Clone, Default)]

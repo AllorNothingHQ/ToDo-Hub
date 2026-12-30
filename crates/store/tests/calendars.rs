@@ -61,7 +61,10 @@ fn a_fetch_adds_changes_and_removes() {
         )
         .unwrap();
     store
-        .apply_fetch(&other, &[calendar("/h/", "Family", &[("/h/a", "1", "four")])])
+        .apply_fetch(
+            &other,
+            &[calendar("/h/", "Family", &[("/h/a", "1", "four")])],
+        )
         .unwrap();
     assert_eq!(records(&store), ["four", "one", "three", "two"]);
     let calendars = store.calendars().unwrap();
@@ -102,7 +105,10 @@ fn a_hidden_calendar_keeps_its_choice() {
     store.set_calendar_choice(&home, false, 4).unwrap();
     store.apply_fetch(&id, &both).unwrap();
     let after = &store.calendars().unwrap()[0];
-    assert_eq!((after.id.as_str(), after.shown, after.color), (home.as_str(), false, 4));
+    assert_eq!(
+        (after.id.as_str(), after.shown, after.color),
+        (home.as_str(), false, 4)
+    );
     assert!(records(&store).is_empty());
 }
 
@@ -123,14 +129,23 @@ fn removing_an_account_leaves_nothing_of_it_in_the_files() {
     store
         .apply_fetch(
             &id,
-            &[calendar("/h/", "Calendarname", &[("/h/a", "1", "appointment-words")])],
+            &[calendar(
+                "/h/",
+                "Calendarname",
+                &[("/h/a", "1", "appointment-words")],
+            )],
         )
         .unwrap();
     assert!(holds(folder.path(), "appointment-words"));
     store.remove_calendar_account(&id).unwrap();
     assert!(store.calendar_accounts().unwrap().is_empty());
     assert!(store.calendars().unwrap().is_empty());
-    for words in ["appointment-words", "sealed-words", "Calendarname", "someone@"] {
+    for words in [
+        "appointment-words",
+        "sealed-words",
+        "Calendarname",
+        "someone@",
+    ] {
         assert!(!holds(folder.path(), words), "{words}");
     }
     // A fetch that was still on its way writes nothing.
@@ -148,13 +163,19 @@ fn a_connected_pc_gets_the_appointments_and_no_password() {
     // The PC fetched one account the server has too, and one only it has.
     let shared = account(&pc, "Someone@example.com");
     let own = account(&pc, "only-pc@example.com");
-    pc.apply_fetch(&shared, &[calendar("/h/", "Home", &[("/h/a", "1", "from pc")])])
-        .unwrap();
+    pc.apply_fetch(
+        &shared,
+        &[calendar("/h/", "Home", &[("/h/a", "1", "from pc")])],
+    )
+    .unwrap();
     pc.apply_fetch(&own, &[calendar("/p/", "Mine", &[("/p/a", "1", "mine")])])
         .unwrap();
     let id = account(&server, "someone@example.com");
     server
-        .apply_fetch(&id, &[calendar("/h/", "Home", &[("/h/a", "1", "from server")])])
+        .apply_fetch(
+            &id,
+            &[calendar("/h/", "Home", &[("/h/a", "1", "from server")])],
+        )
         .unwrap();
 
     pc.apply_calendar_snapshot(&server.calendar_snapshot().unwrap())
@@ -164,7 +185,10 @@ fn a_connected_pc_gets_the_appointments_and_no_password() {
     assert_eq!(accounts.len(), 2);
     let theirs = accounts.iter().find(|a| a.server).unwrap();
     assert!(theirs.sealed.is_empty());
-    assert_eq!(pc.mirrored_rev().unwrap(), Some(server.calendar_rev().unwrap()));
+    assert_eq!(
+        pc.mirrored_rev().unwrap(),
+        Some(server.calendar_rev().unwrap())
+    );
     assert!(!holds_in(folder.path(), "pc.db", "from pc"));
 
     // The server's account cannot be removed from the PC.
@@ -191,7 +215,10 @@ fn a_connected_pc_gets_the_appointments_and_no_password() {
 fn holds_in(folder: &Path, start: &str, words: &str) -> bool {
     std::fs::read_dir(folder).unwrap().any(|entry| {
         let path = entry.unwrap().path();
-        path.file_name().unwrap().to_string_lossy().starts_with(start)
+        path.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(start)
             && std::fs::read(path)
                 .unwrap_or_default()
                 .windows(words.len())
@@ -217,7 +244,10 @@ fn a_choice_made_on_the_pc_reaches_the_server() {
     pc.finish_sync(&sent, &answer).unwrap();
     let there = &server.calendars().unwrap()[0];
     assert_eq!((there.shown, there.color), (false, 6));
-    assert_eq!(answer.calendars.unwrap().rev, server.calendar_rev().unwrap());
+    assert_eq!(
+        answer.calendars.unwrap().rev,
+        server.calendar_rev().unwrap()
+    );
 }
 
 /// A database as session 5 left it, with things in it.
@@ -251,7 +281,11 @@ fn a_session_five_database_opens_without_loss() {
     assert_eq!(store.setting("theme").unwrap().as_deref(), Some("dark"));
     let db = rusqlite::Connection::open(&path).unwrap();
     let color: i64 = db
-        .query_row("SELECT color FROM calendar_choices WHERE id = 'c1'", [], |r| r.get(0))
+        .query_row(
+            "SELECT color FROM calendar_choices WHERE id = 'c1'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(color, 5);
 }

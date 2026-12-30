@@ -4287,6 +4287,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "todo-hub-calendars",
  "todo-hub-core",
  "todo-hub-store",
  "tokio",

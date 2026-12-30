@@ -31,7 +31,7 @@ document.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("change", (event) => {
-  if (event.target.matches("form.find select")) event.target.form.submit();
+  if (event.target.matches("form.find select, form.choice input, form.choice select")) event.target.form.submit();
 });
 
 // Reloads when a change arrives from another computer, but never over something being typed.
@@ -51,8 +51,9 @@ if (document.querySelector(".shell")) {
       const now = await answer.json();
       const line = document.querySelector(".side .sync");
       if (line && now.sync) line.textContent = now.sync;
-      shown ??= now.version;
-      if (now.version !== shown && !typing()) location.reload();
+      const version = `${now.version} ${now.calendars}`;
+      shown ??= version;
+      if (version !== shown && !typing()) location.reload();
     } catch {
       // Not reachable right now: the next look tries again.
     }

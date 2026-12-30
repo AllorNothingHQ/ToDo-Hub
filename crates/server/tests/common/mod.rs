@@ -12,6 +12,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use todo_hub_server::{App, Config, Desktop};
+use todo_hub_store::Store;
 use tower::ServiceExt;
 
 pub const HOST: &str = "todo.test:20190";
@@ -45,12 +46,26 @@ impl Site {
     }
 
     pub fn open(desktop: Option<Desktop>) -> Self {
+        Self::with_calendars(Default::default(), desktop)
+    }
+
+    /// The token of a PC that was connected now.
+    pub async fn device_token(&self) -> String {
+        let token = "th_invented-token-for-tests";
+        self.store()
+            .add_device("Test PC", &aon_signin::hash_token(token))
+            .unwrap();
+        token.to_owned()
+    }
+
+    pub fn with_calendars(calendars: todo_hub_calendars::Rules, desktop: Option<Desktop>) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let codes = Arc::new(Mutex::new(Vec::new()));
         let seen = codes.clone();
         let config = Config {
             data_dir: PathBuf::from(folder.path()),
             auth_username: "sample".into(),
+            calendars,
             ..Config::default()
         };
         let announce = move |code: &str| seen.lock().unwrap().push(code.to_owned());
@@ -74,6 +89,11 @@ impl Site {
             .last()
             .expect("a setup code")
             .clone()
+    }
+
+    /// A second connection to the site's database.
+    pub fn store(&self) -> Store {
+        Store::open(&self.folder.path().join(todo_hub_server::DATABASE)).unwrap()
     }
 
     pub fn visitor(&self) -> Visitor<'_> {
