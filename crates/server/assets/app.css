@@ -156,6 +156,7 @@ details.under form { margin: 6px 0 0; }
 .cal-4 { --c: var(--cal-4); } .cal-5 { --c: var(--cal-5); } .cal-6 { --c: var(--cal-6); }
 .cal-mail { --c: var(--cal-mail); }
 .row > .buttons { flex: none; align-self: center; }
+.buttons a.button { display: inline-flex; align-items: center; }
 @media (max-width: 720px) { .row:has(> .buttons) { flex-wrap: wrap; } .row > .buttons { flex-basis: 100%; } }
 .dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .dot.todo { width: 7px; height: 7px; border-radius: 2px; background: none; border: 1.5px solid var(--control); }
