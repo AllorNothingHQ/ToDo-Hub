@@ -10,7 +10,7 @@ use jiff::civil::{Date, date};
 use todo_hub_core::Repeat;
 use todo_hub_server::{App, Config, DATABASE, Link};
 use todo_hub_store::{Store, TaskData};
-use todo_hub_sync::{Client, Vault};
+use todo_hub_sync::{Client, TokenStore};
 
 const TODAY: Date = date(2027, 1, 5);
 
@@ -18,7 +18,7 @@ const TODAY: Date = date(2027, 1, 5);
 #[derive(Default, Clone)]
 struct Memory(Arc<Mutex<Option<String>>>);
 
-impl Vault for Memory {
+impl TokenStore for Memory {
     fn load(&self) -> Result<Option<String>, String> {
         Ok(self.0.lock().unwrap().clone())
     }
@@ -160,18 +160,18 @@ impl Server {
 
 struct Pc {
     folder: tempfile::TempDir,
-    vault: Memory,
+    tokens: Memory,
     client: Client,
 }
 
 impl Pc {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let vault = Memory::default();
-        let client = Client::open(folder.path(), Box::new(vault.clone())).unwrap();
+        let tokens = Memory::default();
+        let client = Client::open(folder.path(), Box::new(tokens.clone())).unwrap();
         Self {
             folder,
-            vault,
+            tokens,
             client,
         }
     }
@@ -286,7 +286,7 @@ fn a_removed_pc_is_told_so_and_can_be_connected_again() {
     );
     pc.client.disconnect().unwrap();
     assert!(pc.client.status().server.is_none());
-    assert!(pc.vault.load().unwrap().is_none());
+    assert!(pc.tokens.load().unwrap().is_none());
     pc.store().add_task(&titled("Meanwhile")).unwrap();
     let code = server.pairing_code();
     pc.client.connect(&server.url(), &code, "Desk").unwrap();
@@ -300,11 +300,11 @@ fn the_connection_is_kept_and_the_app_syncs_by_itself() {
     let pc = Pc::connected(&mut server, "Desk");
     let Pc {
         folder,
-        vault,
+        tokens,
         client,
     } = pc;
     drop(client);
-    let client = Arc::new(Client::open(folder.path(), Box::new(vault)).unwrap());
+    let client = Arc::new(Client::open(folder.path(), Box::new(tokens)).unwrap());
     assert!(client.status().server.is_some());
     let running = client.clone().run();
     Store::open(&folder.path().join(DATABASE))

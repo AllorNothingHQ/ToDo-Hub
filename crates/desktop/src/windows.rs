@@ -11,7 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::{Cookie, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use todo_hub_server::{App, Config, Desktop, WINDOW_COOKIE};
-use todo_hub_sync::{Client, FileVault};
+use todo_hub_sync::{Client, TokenFile};
 
 const WINDOW: &str = "main";
 const LOG: &str = "desktop.log";
@@ -72,7 +72,7 @@ struct Inside {
 fn serve(config: Config) -> Result<Inside, Box<dyn std::error::Error>> {
     let client = Arc::new(Client::open(
         &config.data_dir,
-        Box::new(FileVault::new(&config.data_dir)),
+        Box::new(TokenFile::new(&config.data_dir)),
     )?);
     let key = new_token("");
     let code = Arc::new(Mutex::new(String::new()));

@@ -5,17 +5,17 @@ use std::path::PathBuf;
 
 use windows_dpapi::{Scope, decrypt_data, encrypt_data};
 
-use crate::Vault;
+use crate::TokenStore;
 
 const FILE: &str = "sync.token";
 /// Keeps another program's DPAPI text from opening as ours by accident. Not a secret.
 const PURPOSE: &[u8] = b"ToDo-Hub device token";
 
-pub struct FileVault {
+pub struct TokenFile {
     path: PathBuf,
 }
 
-impl FileVault {
+impl TokenFile {
     pub fn new(data_dir: &std::path::Path) -> Self {
         Self {
             path: data_dir.join(FILE),
@@ -28,7 +28,7 @@ fn say(error: impl std::fmt::Display) -> String {
     "The saved connection cannot be read or written. Disconnect and connect again.".to_owned()
 }
 
-impl Vault for FileVault {
+impl TokenStore for TokenFile {
     fn load(&self) -> Result<Option<String>, String> {
         let sealed = match std::fs::read(&self.path) {
             Ok(sealed) => sealed,
@@ -61,16 +61,16 @@ mod tests {
     #[test]
     fn the_token_is_kept_encrypted_and_can_be_cleared() {
         let folder = tempfile::tempdir().unwrap();
-        let vault = FileVault::new(folder.path());
-        assert_eq!(vault.load().unwrap(), None);
+        let tokens = TokenFile::new(folder.path());
+        assert_eq!(tokens.load().unwrap(), None);
         let token = format!("th_invented-{}", std::process::id());
-        vault.save(&token).unwrap();
-        vault.save(&token).unwrap();
+        tokens.save(&token).unwrap();
+        tokens.save(&token).unwrap();
         let file = std::fs::read(folder.path().join(FILE)).unwrap();
         assert!(!file.windows(11).any(|part| part == b"th_invented"));
-        assert_eq!(vault.load().unwrap(), Some(token));
-        vault.clear().unwrap();
-        vault.clear().unwrap();
-        assert_eq!(vault.load().unwrap(), None);
+        assert_eq!(tokens.load().unwrap(), Some(token));
+        tokens.clear().unwrap();
+        tokens.clear().unwrap();
+        assert_eq!(tokens.load().unwrap(), None);
     }
 }
