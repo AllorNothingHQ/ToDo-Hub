@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use todo_hub_mail::fake::{day, hotel, invitation, letter, spoken, train};
-use todo_hub_mail::{Choice, Find, Kind, PER_SENDER, State, merge, read, review, shown};
+use todo_hub_mail::{
+    Choice, Find, Kind, PER_MAILBOX, PER_SENDER, State, merge, read, review, shown,
+};
 
 const SAM: &str = "Sam Example <sam@example.org>";
 const MALLORY: &str = "Mallory <mallory@example.net>";
@@ -237,6 +239,29 @@ fn one_sender_cannot_fill_the_calendar() {
     assert_eq!(mail.shows().len() + mail.waiting().len(), PER_SENDER + 10);
     mail.take(&invitation(SAM, "ok", "Planning", 3, 0, "REQUEST"));
     assert!(mail.titles().contains(&"Planning".to_owned()));
+}
+
+#[test]
+fn many_invented_senders_cannot_fill_the_calendar_either() {
+    let mut mail = Mailbox::default();
+    for number in 0..PER_MAILBOX + 30 {
+        mail.take(&invitation(
+            &format!("s{number}@example.net"),
+            &format!("m{number}"),
+            "Win big",
+            3,
+            0,
+            "REQUEST",
+        ));
+    }
+    assert_eq!(mail.shows().len(), PER_MAILBOX);
+    assert_eq!(mail.waiting().len(), 30);
+}
+
+#[test]
+fn a_link_that_hides_its_host_is_not_offered() {
+    let tricked = "https://evil.example\\@good.example/";
+    assert_eq!(todo_hub_calendars::safe_link(tricked), None);
 }
 
 #[test]

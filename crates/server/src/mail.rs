@@ -2,6 +2,7 @@
 //! sender, subject and message ID is kept, and none of those goes into the log. See docs/mail.md.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -267,7 +268,11 @@ impl App {
                 now,
                 &mut |mails, cursor| {
                     // Read outside the lock: a mail may take a while.
-                    let found: Vec<Find> = mails.iter().flat_map(|mail| read(mail, now)).collect();
+                    // A mail that trips up the reader is passed over; it must not hold up the rest.
+                    let found: Vec<Find> = mails
+                        .iter()
+                        .flat_map(|mail| catch_unwind(|| read(mail, now)).unwrap_or_default())
+                        .collect();
                     let store = self.store();
                     if self.mailing.renewals(&account.id) != renewals {
                         return false;

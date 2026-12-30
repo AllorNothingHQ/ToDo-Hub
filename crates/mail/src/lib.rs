@@ -10,6 +10,8 @@ mod imap;
 mod message;
 mod text;
 
-pub use finds::{Choice, Find, Kind, PER_SENDER, Shown, State, find_id, merge, review, shown};
+pub use finds::{
+    Choice, Find, Kind, PER_MAILBOX, PER_SENDER, Shown, State, find_id, merge, review, shown,
+};
 pub use imap::{Cursor, Error, FETCH_LIMIT, Rules, Session, Source, read_folder};
 pub use message::read;

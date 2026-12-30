@@ -368,7 +368,7 @@ impl Session {
             .and_then(|()| stream.flush())
             .map_err(|_| Error::Unreachable)?;
         let mut answer = Vec::new();
-        let mut size = 0;
+        let mut size = 0_usize;
         loop {
             let mut line = self.line()?;
             let mut data = None;
@@ -378,7 +378,7 @@ impl Session {
                 .and_then(|rest| rest.rsplit_once('{'))
                 .and_then(|(_, number)| number.parse::<usize>().ok())
             {
-                size += length;
+                size = size.saturating_add(length);
                 if length > FETCH_LIMIT || size > MAX_ANSWER {
                     return Err(Error::Answer);
                 }

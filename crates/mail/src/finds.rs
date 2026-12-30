@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 /// Appointments to come that one sender may add without being asked.
 pub const PER_SENDER: usize = 20;
+/// The same for all senders of one mailbox together: a sender's address is easy to invent.
+pub const PER_MAILBOX: usize = 100;
 /// Finds of one sender that may wait for review at a time.
 const WAITING_PER_SENDER: usize = 10;
 /// Finds of one mailbox that may wait for review at a time.
@@ -212,15 +214,13 @@ pub fn merge(
             return Vec::new();
         }
         if new.state == State::Shown {
-            let coming = all
+            let coming: Vec<&Find> = all
                 .values()
-                .filter(|f| {
-                    f.state == State::Shown
-                        && f.sender == new.sender
-                        && starts_on(f).is_some_and(|day| day >= today)
-                })
-                .count();
-            if coming >= PER_SENDER && starts_on(&new).is_some_and(|day| day >= today) {
+                .filter(|f| f.state == State::Shown && starts_on(f).is_some_and(|day| day >= today))
+                .collect();
+            let full = coming.len() >= PER_MAILBOX
+                || coming.iter().filter(|f| f.sender == new.sender).count() >= PER_SENDER;
+            if full && starts_on(&new).is_some_and(|day| day >= today) {
                 return waits(mailbox, all, None, new);
             }
         }
