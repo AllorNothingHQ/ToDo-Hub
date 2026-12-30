@@ -11,7 +11,10 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest("a[href^='/']");
   if (!link) return;
   event.preventDefault();
-  post("/widget/open", { path: link.getAttribute("href") });
+  // The main window has no business going "back" to the widget.
+  const to = new URL(link.href);
+  to.searchParams.delete("back");
+  post("/widget/open", { path: to.pathname + to.search });
 });
 
 document.addEventListener("submit", (event) => {

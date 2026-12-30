@@ -312,6 +312,11 @@ impl Worker {
             })
             .build()?;
         self.put(&window, widget.place)?;
+        // Showing a new window puts it on top; setting this again puts it under the others.
+        if !widget.pinned {
+            window.set_always_on_bottom(false)?;
+            window.set_always_on_bottom(true)?;
+        }
         let cookie = Cookie::build((WINDOW_COOKIE, self.key.clone()))
             .domain("127.0.0.1")
             .path("/")

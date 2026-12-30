@@ -136,7 +136,8 @@ nav.filters a.on { background: var(--accent-soft); color: var(--accent-soft-text
 .message p { margin-bottom: 4px; }
 div.message, div.fields .message { margin: 0 0 12px; }
 .was { white-space: pre-line; overflow-wrap: anywhere; }
-.row > form { flex: none; align-self: center; }
+.row > form:not(.tick) { flex: none; align-self: center; }
+.row > form.tick { flex: none; }
 @media (max-width: 720px) { .side .sync { margin: 6px 10px 0; } }
 
 /* Vault */
