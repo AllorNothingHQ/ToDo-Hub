@@ -67,7 +67,7 @@ The app shows the same screens as the server. It runs them itself, reachable fro
 
 ### Connect a PC to your server
 
-1. On the server, open Settings and make a pairing code under Connected PCs. The code works once, for 10 minutes.
+1. On the server, open Settings and choose "Add a PC" under PCs. It shows a pairing code that works once, for 10 minutes.
 2. In the app, open Settings and enter the server's address, the code and a name for this PC.
 
 After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync. The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
@@ -106,7 +106,7 @@ The server itself speaks plain HTTP. Keep it on your home network, or put HTTPS 
 
 ## Back up
 
-Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it). After you restore an older copy on the server, connected PCs send it what it lost.
+Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it). After you restore an older copy on the server, connected PCs send it what it lost. A PC connected after that copy was made has to be connected again. A PC you removed after it can connect again with its old token, so remove it once more.
 
 The file `sync.token` only works for the Windows account that made it. On another PC or account, connect again.
 
