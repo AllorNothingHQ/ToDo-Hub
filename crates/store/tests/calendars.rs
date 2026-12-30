@@ -295,6 +295,41 @@ fn a_session_five_database_opens_without_loss() {
     assert_eq!(color, 5);
 }
 
+/// A database as session 6 left it, with an Apple account and what was read from it.
+#[test]
+fn a_session_six_database_opens_without_loss() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("old.db");
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001.sql"),
+            include_str!("../migrations/0002.sql"),
+            include_str!("../migrations/0003.sql"),
+            include_str!("../migrations/0004.sql"),
+            include_str!("../migrations/0005.sql"),
+        ] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.pragma_update(None, "user_version", 5).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO calendar_accounts (id, source, address, sealed, fetched_at)
+              VALUES ('a1', 'apple', 'someone@example.com', 'sealed-words', 10);
+            INSERT INTO calendars (id, account_id, href, name, marker)
+              VALUES ('c1', 'a1', '/h/', 'Home', 'm1');
+            INSERT INTO calendar_events (calendar_id, href, etag, record)
+              VALUES ('c1', '/h/a', '1', 'one');"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let account = &store.calendar_accounts().unwrap()[0];
+    assert_eq!(account.address, "someone@example.com");
+    assert_eq!(account.sealed, "sealed-words");
+    assert_eq!(store.calendars().unwrap()[0].name, "Home");
+    assert_eq!(records(&store), ["one"]);
+}
+
 #[test]
 fn too_much_changes_nothing_and_keeps_the_account() {
     let folder = tempfile::tempdir().unwrap();

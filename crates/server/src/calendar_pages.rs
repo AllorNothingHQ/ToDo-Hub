@@ -483,7 +483,7 @@ fn account_part(
                 }
             }
             @if !account.problem.is_empty() { p.message.bad { (account.problem) } }
-            @if google {
+            @if google && !account.server {
                 p.muted { "Removing keeps ToDo-Hub's access listed at Google. "
                     a href="https://myaccount.google.com/permissions" rel="noreferrer noopener" { "Your Google account's connections" } "." }
             }

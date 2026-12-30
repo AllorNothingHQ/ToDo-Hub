@@ -26,6 +26,7 @@ fn main() {
     for address in accounts {
         fake.account(address);
     }
+    fake.takes_turns(&accounts);
     let (first, second) = (accounts[0], accounts[1]);
     fake.calendar(first, "home", "Home");
     fake.calendar(second, "club", "Club nights");

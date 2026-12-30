@@ -93,6 +93,7 @@ textarea { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid v
 textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .fields { padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: visible; }
 .fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fields .fields { padding: 0; }
 .fields label > span { font-size: 12.5px; color: var(--muted); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .apart { margin-top: 24px; }
@@ -187,7 +188,7 @@ a.item.todo::before { content: ""; display: inline-block; width: 7px; height: 7p
 .account { margin-bottom: 12px; }
 .account .head { display: flex; gap: 12px; padding: 12px 14px; align-items: center; flex-wrap: wrap; }
 .account .head .body { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
-.account > .message { margin: 0 14px 12px; }
+.account > .message, .account > p.muted { margin: 0 14px 12px; }
 .account ul { list-style: none; margin: 0; padding: 0; }
 .account li { border-top: 1px solid var(--line); padding: 8px 14px; }
 .choice { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
