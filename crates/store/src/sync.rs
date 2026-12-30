@@ -6,7 +6,7 @@ use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, Store, now_ms};
+use crate::{CalendarState, Error, Result, Store, now_ms};
 
 pub const PROTOCOL: u32 = 1;
 /// The most records in one request or answer.
@@ -54,6 +54,9 @@ pub struct SyncAnswer {
     pub cursor: i64,
     pub mark: Option<String>,
     pub more: bool,
+    /// What the server holds of calendars. Older servers leave it out.
+    #[serde(default)]
+    pub calendars: Option<CalendarState>,
 }
 
 /// What a column of a synced table holds.
@@ -109,12 +112,14 @@ fn column(entity: &str, field: &str) -> Option<(&'static str, &'static str, Kind
         ("result", Text),
         ("dismissed_at", NumberOrNull),
     ];
+    const CALENDAR_CHOICES: [(&str, Kind); 2] = [("shown", Number), ("color", Number)];
     let (table, columns): (&'static str, &[(&'static str, Kind)]) = match entity {
         "lists" => ("lists", &LISTS),
         "tasks" => ("tasks", &TASKS),
         "vaults" => ("vaults", &VAULTS),
         "vault_tasks" => ("vault_tasks", &VAULT_TASKS),
         "vault_requests" => ("vault_requests", &VAULT_REQUESTS),
+        "calendar_choices" => ("calendar_choices", &CALENDAR_CHOICES),
         _ => return None,
     };
     let (name, kind) = columns.iter().find(|(name, _)| *name == field)?;
@@ -185,7 +190,8 @@ pub(crate) fn settle(tx: &Transaction<'_>, entity: &str, id: &str, field: &str) 
 pub(crate) fn settle_stored(tx: &Transaction<'_>) -> Result<()> {
     let fields: Vec<(String, String, String)> = tx
         .prepare(
-            "SELECT DISTINCT entity, entity_id, field FROM changes WHERE entity LIKE 'vault%'",
+            "SELECT DISTINCT entity, entity_id, field FROM changes
+             WHERE entity LIKE 'vault%' OR entity = 'calendar_choices'",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -334,6 +340,7 @@ impl Store {
             .filter(|record| !had.contains(&key(record)))
             .collect();
         tx.commit()?;
+        answer.calendars = Some(self.calendar_state()?);
         Ok(answer)
     }
 

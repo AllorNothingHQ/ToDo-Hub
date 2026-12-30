@@ -25,6 +25,7 @@ ureq = { version = "3.4", default-features = false, features = ["json", "rustls"
 windows-dpapi = "0.2"
 
 [dev-dependencies]
+todo-hub-calendars = { path = "../calendars", features = ["test-server"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 axum = "0.8"
 tempfile = "3"

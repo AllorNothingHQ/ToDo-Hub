@@ -52,6 +52,10 @@ jobs:
           test "$(docker inspect -f '{{.Architecture}}' todo-hub:dev)" = "${{ matrix.arch }}"
           test "$(curl -fsS http://127.0.0.1:20190/healthz)" = ok
           test "$(docker exec todo-hub-dev stat -c %u /proc/1)" = 99
+          # A released build cannot be pointed away from Apple.
+          program=/usr/local/lib/todo-hub/todo-hub
+          test "$(docker exec todo-hub-dev grep -ac TODOHUB_ADDR $program)" -gt 0
+          test "$(docker exec todo-hub-dev grep -ac TODOHUB_TEST_CALDAV_URL $program || true)" = 0
       - name: Data survives a new container, and reset-password works
         run: |
           set -eu

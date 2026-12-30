@@ -15,6 +15,8 @@ use todo_hub_store::{Device, List, Task, User};
 
 use crate::actions::{EditValues, local_path};
 use crate::auth::Session;
+use crate::calendar_pages::{self, count_on};
+use crate::calendars::{appointments, load};
 use crate::notes::{self, Item};
 use crate::{App, Failure, LinkStatus, date_in, time_zone, today};
 
@@ -28,7 +30,7 @@ const EARLIER_SHOWN: usize = 30;
 /// What every signed-in page needs.
 pub struct View {
     lists: Vec<List>,
-    open: Vec<Task>,
+    pub open: Vec<Task>,
     done: Vec<Task>,
     pub zone: TimeZone,
     pub today: Date,
@@ -144,8 +146,10 @@ pub fn shell(view: &View, title: &str, main: Html) -> Html {
                     nav aria-label="Sections" {
                         (nav_link("/", path, "Today", due))
                         (nav_link("/upcoming", path, "Upcoming", 0))
+                        (nav_link("/calendar", path.split('?').next().unwrap_or_default(), "Calendar", 0))
                         (nav_link("/lists", path, "Lists", 0))
                         (nav_link("/vault", path, "Vault", view.vault.iter().filter(|i| i.open()).count()))
+                        (nav_link("/accounts", path, "Accounts", 0))
                         (nav_link("/settings", path, "Settings", 0))
                     }
                     @if !view.lists.is_empty() {
@@ -181,7 +185,7 @@ const HINT: &str =
     "Words it reads: today, Monday, 14 January, 9:00, every 3 days, #list or #tag, @tag, !high.";
 
 /// One to-do: tick box, title, then date, source, tags and priority.
-fn row(view: &View, task: &Task, show_list: bool) -> Html {
+pub fn task_row(view: &View, task: &Task, show_list: bool) -> Html {
     let data = &task.data;
     let done = task.done_at.is_some();
     let late = !done && data.due_date.is_some_and(|d| d < view.today);
@@ -221,7 +225,7 @@ fn row(view: &View, task: &Task, show_list: bool) -> Html {
 fn panel(view: &View, tasks: &[&Task], show_list: bool) -> Html {
     html! {
         ul.panel {
-            @for task in tasks { (row(view, task, show_list)) }
+            @for task in tasks { (task_row(view, task, show_list)) }
         }
     }
 }
@@ -251,7 +255,7 @@ fn done_with_vault(
 fn mixed(view: &View, tasks: &[&Task], vault: &[&Item], show_list: bool) -> Html {
     html! {
         ul.panel {
-            @for task in tasks { (row(view, task, show_list)) }
+            @for task in tasks { (task_row(view, task, show_list)) }
             @for item in vault { (notes::row(view, item, true)) }
         }
     }
@@ -296,10 +300,16 @@ pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
                 .is_some_and(|at| date_in(&view.zone, at) == day)
         })
         .collect();
+    let kept = load(&app.store())?;
+    let found = appointments(&kept, day, day, &view.zone);
     let main = html! {
         div.top { h1 { "Today" } span.muted { (long_day_words(day)) } }
         (quick_form(&view, None, true))
         p.hint { (HINT) }
+        @if !found.is_empty() {
+            h2 { "Appointments " span { (count_on(&found, day)) } }
+            (calendar_pages::day_panel(&found, day))
+        }
         @if !overdue.is_empty() || !late.is_empty() {
             h2.late { "Overdue " span { (overdue.len() + late.len()) } }
             (mixed(&view, &overdue, &late, true))
@@ -308,7 +318,7 @@ pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
             h2 { "To do " span { (todo.len() + now.len()) } }
             (mixed(&view, &todo, &now, true))
         }
-        @if overdue.is_empty() && todo.is_empty() && late.is_empty() && now.is_empty() {
+        @if overdue.is_empty() && todo.is_empty() && late.is_empty() && now.is_empty() && found.is_empty() {
             p.empty { "Nothing due. To-dos for today and late ones show up here; add one above." }
         }
         (done_with_vault(&view, "Done today", &done, &ticked, true))
@@ -327,6 +337,17 @@ pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure>
         .filter(|d| *d > view.today)
         .chain(later.iter().filter_map(|i| i.task.meta.due))
         .collect();
+    let (first, last) = calendar_pages::upcoming_window(view.today);
+    let kept = load(&app.store())?;
+    let found = appointments(&kept, first, last, &view.zone);
+    for appointment in &found {
+        let mut day = appointment.what.first.max(first);
+        while day <= appointment.what.last.min(last) {
+            dates.push(day);
+            let Ok(next) = day.tomorrow() else { break };
+            day = next;
+        }
+    }
     dates.sort();
     dates.dedup();
     for day in dates {
@@ -348,10 +369,13 @@ pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure>
                     " " span { (day.strftime("%-d %B").to_string()) }
                 }
             }
-            (mixed(&view, tasks, &later.iter().copied().filter(|i| i.task.meta.due == Some(*day)).collect::<Vec<_>>(), true))
+            (calendar_pages::day_panel(&found, *day))
+            @if !tasks.is_empty() || later.iter().any(|i| i.task.meta.due == Some(*day)) {
+                (mixed(&view, tasks, &later.iter().copied().filter(|i| i.task.meta.due == Some(*day)).collect::<Vec<_>>(), true))
+            }
         }
         @if days.is_empty() {
-            p.empty { "To-dos with a later date show up here." }
+            p.empty { "To-dos with a later date and coming appointments show up here." }
         }
     };
     Ok(shell(&view, "Upcoming", main))
@@ -583,6 +607,7 @@ pub fn moment(zone: &TimeZone, milliseconds: i64, today: Date) -> String {
 #[derive(serde::Serialize)]
 pub struct Version {
     version: i64,
+    calendars: String,
     sync: Option<String>,
 }
 
@@ -597,6 +622,7 @@ pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failu
         .map_or(0, |desktop| desktop.notes.status().revision);
     Ok(Json(Version {
         version: store.remote_version()? + noted,
+        calendars: store.calendar_rev()?,
         sync: status.and_then(|status| status.line(&zone)),
     }))
 }

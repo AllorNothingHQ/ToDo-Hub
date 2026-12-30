@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 use todo_hub_store::{Error, SyncRequest};
@@ -75,6 +75,8 @@ impl App {
 pub fn router(app: Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/sync", post(sync))
+        .route("/api/calendars", get(calendars))
+        .route("/api/calendars/refresh", post(refresh_calendars))
         // The token is checked before the body is read.
         .route_layer(from_fn_with_state(app.clone(), require_device))
         .route_layer(DefaultBodyLimit::max(SYNC_BODY_LIMIT))
@@ -122,6 +124,17 @@ async fn sync(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// What a connected PC shows of this server's calendars. No password is in it.
+async fn calendars(State(app): State<Arc<App>>) -> Result<Response, Failure> {
+    let snapshot = app.store().calendar_snapshot()?;
+    Ok(Json(snapshot).into_response())
+}
+
+async fn refresh_calendars(State(app): State<Arc<App>>) -> Result<Response, Failure> {
+    tokio::task::spawn_blocking(move || app.fetch_calendars(true)).await??;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[derive(Deserialize)]

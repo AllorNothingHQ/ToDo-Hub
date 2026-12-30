@@ -15,7 +15,7 @@ pub use address::server_address;
 pub use notes::{Keeper, Keeping, Picker};
 use serde::{Deserialize, Serialize};
 use todo_hub_server::{DATABASE, Link, LinkStatus};
-use todo_hub_store::{Store, SyncAnswer};
+use todo_hub_store::{CalendarSnapshot, CalendarState, Store, SyncAnswer};
 #[cfg(windows)]
 pub use token::TokenFile;
 
@@ -25,6 +25,10 @@ const EVERY: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(500);
 const REQUEST_LIMIT: Duration = Duration::from_secs(20);
 const ANSWER_LIMIT: u64 = 8 * 1024 * 1024;
+/// All of the server's appointments in one answer.
+const CALENDAR_LIMIT: u64 = 32 * 1024 * 1024;
+/// The server asks Apple while this waits.
+const REFRESH_LIMIT: Duration = Duration::from_secs(120);
 /// Exchanges in one go, at most. The rest follows with the next one.
 const ROUNDS: usize = 1000;
 const SERVER: &str = "sync_server";
@@ -155,14 +159,53 @@ impl Client {
                 .limit(ANSWER_LIMIT)
                 .read_json()
                 .map_err(|_| UNREACHABLE.to_owned())?;
-            if !lock(&self.store)
+            let more = lock(&self.store)
                 .finish_sync(&sent, &answer)
-                .map_err(words)?
-            {
+                .map_err(words)?;
+            if !more {
+                if let Some(calendars) = &answer.calendars {
+                    self.take_calendars(server, &token, calendars)?;
+                }
                 return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// Takes over the server's calendars when they differ from the copy here.
+    fn take_calendars(
+        &self,
+        server: &str,
+        token: &str,
+        state: &CalendarState,
+    ) -> Result<(), String> {
+        let have = lock(&self.store).mirrored_rev().map_err(words)?;
+        if have.as_deref() != Some(state.rev.as_str()) {
+            let mut response = self
+                .agent
+                .get(format!("{server}/api/calendars"))
+                .config()
+                .timeout_global(Some(REFRESH_LIMIT))
+                .build()
+                .header("Authorization", format!("Bearer {token}"))
+                .call()
+                .map_err(|_| UNREACHABLE.to_owned())?;
+            if response.status().as_u16() != 200 {
+                return Err("The server did not hand over its calendars.".to_owned());
+            }
+            let snapshot: CalendarSnapshot = response
+                .body_mut()
+                .with_config()
+                .limit(CALENDAR_LIMIT)
+                .read_json()
+                .map_err(|_| UNREACHABLE.to_owned())?;
+            lock(&self.store)
+                .apply_calendar_snapshot(&snapshot)
+                .map_err(words)?;
+        }
+        lock(&self.store)
+            .set_server_fetched(&state.fetched)
+            .map_err(words)
     }
 
     fn pair(&self, server: &str, code: &str, name: &str) -> Result<String, String> {
@@ -243,6 +286,30 @@ impl Link for Client {
         lock(&self.status).clone()
     }
 
+    fn refresh_calendars(&self) {
+        let Some(server) = lock(&self.status).server.clone() else {
+            return;
+        };
+        let Ok(Some(token)) = self.tokens.load() else {
+            return;
+        };
+        let asked = self
+            .agent
+            .post(format!("{server}/api/calendars/refresh"))
+            .config()
+            .timeout_global(Some(REFRESH_LIMIT))
+            .build()
+            .header("Authorization", format!("Bearer {token}"))
+            // The server takes a write without an Origin only as JSON.
+            .header("Content-Type", "application/json")
+            .send_empty();
+        // Not reachable: the sync status already says so.
+        if let Err(error) = asked {
+            tracing::warn!(%error, "the server was not asked to fetch");
+        }
+        self.sync();
+    }
+
     fn connect(&self, address: &str, code: &str, name: &str) -> Result<(), String> {
         let server = server_address(address)?;
         {
@@ -252,6 +319,7 @@ impl Link for Client {
             let store = lock(&self.store);
             // This server may not have anything yet: send all of it.
             store.reset_sync().map_err(words)?;
+            store.drop_server_calendars().map_err(words)?;
             store.set_setting(SERVER, &server).map_err(words)?;
             let mut status = lock(&self.status);
             status.server = Some(server);
@@ -268,6 +336,7 @@ impl Link for Client {
         let store = lock(&self.store);
         store.set_setting(SERVER, "").map_err(words)?;
         store.reset_sync().map_err(words)?;
+        store.drop_server_calendars().map_err(words)?;
         let mut status = lock(&self.status);
         status.server = None;
         status.problem = None;

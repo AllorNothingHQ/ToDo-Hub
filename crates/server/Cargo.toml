@@ -14,13 +14,18 @@ workspace = true
 name = "todo-hub"
 path = "src/main.rs"
 
+[features]
+# A build that can talk to a fake calendar server, for trials. Never released.
+test-server = ["todo-hub-calendars/test-server"]
+
 [dependencies]
-aon-signin = { path = "../aon-signin" }
+aon-signin = { path = "../aon-signin", features = ["seal"] }
 getrandom = "0.4"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 maud = { version = "0.28", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+todo-hub-calendars = { path = "../calendars" }
 todo-hub-core = { path = "../core" }
 todo-hub-store = { path = "../store" }
 anyhow = "1"
@@ -30,6 +35,12 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [dev-dependencies]
+data-encoding = "2.6"
+todo-hub-calendars = { path = "../calendars", features = ["test-server"] }
+aon-signin = { path = "../aon-signin" }
+jiff = "0.2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"

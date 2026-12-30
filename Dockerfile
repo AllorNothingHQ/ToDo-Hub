@@ -18,12 +18,14 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
 COPY . .
+# Empty for every real image. A trial build adds "todo-hub-server/test-server".
+ARG FEATURES=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=todo-hub-target-$TARGETARCH,target=/src/target \
     set -eu; \
     target=$(cat /target-name); \
     rustup target add "$target"; \
-    cargo build --release --locked --target "$target" -p todo-hub-server --bin todo-hub; \
+    cargo build --release --locked --target "$target" -p todo-hub-server --bin todo-hub --features "$FEATURES"; \
     cp "target/$target/release/todo-hub" /todo-hub
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
