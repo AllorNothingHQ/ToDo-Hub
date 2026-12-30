@@ -1,7 +1,7 @@
 //! Dates in ordinary English text. A guess: what is found only waits for the person.
 
-use jiff::civil::{Date, Time, Weekday};
 use jiff::ToSpan;
+use jiff::civil::{Date, Time, Weekday};
 
 /// Finds in one mail, at most.
 const MAX_FOUND: usize = 2;
@@ -12,8 +12,18 @@ const NEAR: usize = 8;
 const DAYS_AHEAD: i32 = 550;
 
 const MONTHS: [&str; 12] = [
-    "january", "february", "march", "april", "may", "june", "july", "august", "september",
-    "october", "november", "december",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 ];
 const WEEKDAYS: [(&str, Weekday); 7] = [
     ("monday", Weekday::Monday),
@@ -26,10 +36,36 @@ const WEEKDAYS: [(&str, Weekday); 7] = [
 ];
 /// Words that say an appointment is meant, so that a date without a time counts.
 const CUES: [&str; 30] = [
-    "appointment", "meeting", "reservation", "booking", "booked", "interview", "visit",
-    "service", "dinner", "lunch", "breakfast", "party", "event", "evening", "conference",
-    "class", "lesson", "check-in", "delivery", "deadline", "due", "rsvp", "invite", "invited",
-    "invitation", "join", "see you", "scheduled", "viewing", "concert",
+    "appointment",
+    "meeting",
+    "reservation",
+    "booking",
+    "booked",
+    "interview",
+    "visit",
+    "service",
+    "dinner",
+    "lunch",
+    "breakfast",
+    "party",
+    "event",
+    "evening",
+    "conference",
+    "class",
+    "lesson",
+    "check-in",
+    "delivery",
+    "deadline",
+    "due",
+    "rsvp",
+    "invite",
+    "invited",
+    "invitation",
+    "join",
+    "see you",
+    "scheduled",
+    "viewing",
+    "concert",
 ];
 
 fn month(word: &str) -> Option<i8> {

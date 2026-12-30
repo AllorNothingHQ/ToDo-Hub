@@ -32,7 +32,10 @@ fn words(value: &str) -> String {
 /// A property as text; of a thing, its name.
 fn text(of: &Value, name: &str) -> String {
     let value = &of[name];
-    let value = value.as_array().and_then(|all| all.first()).unwrap_or(value);
+    let value = value
+        .as_array()
+        .and_then(|all| all.first())
+        .unwrap_or(value);
     match value {
         Value::String(s) => words(s),
         Value::Number(n) => n.to_string(),
@@ -47,7 +50,10 @@ fn text(of: &Value, name: &str) -> String {
 
 fn kind(of: &Value) -> &str {
     let value = &of["@type"];
-    let value = value.as_array().and_then(|all| all.first()).unwrap_or(value);
+    let value = value
+        .as_array()
+        .and_then(|all| all.first())
+        .unwrap_or(value);
     let word = value.as_str().unwrap_or_default();
     word.rsplit(['/', ':']).next().unwrap_or_default()
 }
@@ -89,7 +95,11 @@ fn length(start: &When, end: Option<&When>) -> i64 {
             let at = |local: DateTime, zone: &Option<String>| {
                 let zone = zone
                     .as_deref()
-                    .and_then(|z| jiff::fmt::temporal::Pieces::parse(&format!("2000-01-01T00:00{z}")).ok()?.to_numeric_offset())
+                    .and_then(|z| {
+                        jiff::fmt::temporal::Pieces::parse(&format!("2000-01-01T00:00{z}"))
+                            .ok()?
+                            .to_numeric_offset()
+                    })
                     .unwrap_or(jiff::tz::Offset::UTC);
                 zone.to_timestamp(local).ok()
             };
@@ -123,7 +133,11 @@ fn one(of: &Value) -> Option<Booking> {
     let (title, start, end, place, leg) = match kind {
         "FlightReservation" => {
             let airline = &item["airline"];
-            let flight = format!("{}{}", text(airline, "iataCode"), text(item, "flightNumber"));
+            let flight = format!(
+                "{}{}",
+                text(airline, "iataCode"),
+                text(item, "flightNumber")
+            );
             (
                 format!(
                     "Flight {flight}{}",
@@ -196,13 +210,9 @@ fn one(of: &Value) -> Option<Booking> {
     let start = when(&start)?;
     let end = when(&end);
     let length = length(&start, end.as_ref());
-    let link = [
-        &of["modifyReservationUrl"],
-        &of["url"],
-        &item["url"],
-    ]
-    .iter()
-    .find_map(|v| v.as_str().and_then(safe_link));
+    let link = [&of["modifyReservationUrl"], &of["url"], &item["url"]]
+        .iter()
+        .find_map(|v| v.as_str().and_then(safe_link));
     let key = if number.is_empty() {
         let day = serde_json::to_string(&start).unwrap_or_default();
         format!("{kind}|{leg}|{day}")

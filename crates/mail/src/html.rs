@@ -111,8 +111,19 @@ impl Reading {
         let void = tag.self_closing
             || matches!(
                 name,
-                "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link"
-                    | "meta" | "source" | "track" | "wbr"
+                "area"
+                    | "base"
+                    | "br"
+                    | "col"
+                    | "embed"
+                    | "hr"
+                    | "img"
+                    | "input"
+                    | "link"
+                    | "meta"
+                    | "source"
+                    | "track"
+                    | "wbr"
             );
         let property = attribute(tag, "itemprop").map(clipped);
         let mut element = Open {

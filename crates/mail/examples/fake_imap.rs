@@ -12,9 +12,25 @@ fn main() {
     let first = "first@example.com";
     fake.put(
         first,
-        &invitation("Sam Example <sam@example.org>", "planning", "Planning talk", 1, 0, "REQUEST"),
+        &invitation(
+            "Sam Example <sam@example.org>",
+            "planning",
+            "Planning talk",
+            1,
+            0,
+            "REQUEST",
+        ),
     );
-    fake.put(first, &train("Invented Rail <tickets@rail.example.com>", "R7Q2", 3, "07:45", "ReservationConfirmed"));
+    fake.put(
+        first,
+        &train(
+            "Invented Rail <tickets@rail.example.com>",
+            "R7Q2",
+            3,
+            "07:45",
+            "ReservationConfirmed",
+        ),
+    );
     fake.put(
         first,
         &letter(

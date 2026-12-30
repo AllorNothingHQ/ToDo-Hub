@@ -137,11 +137,7 @@ impl Rules {
     }
 
     #[cfg(feature = "test-server")]
-    pub fn test_tls(
-        address: SocketAddr,
-        roots: Vec<CertificateDer<'static>>,
-        name: &str,
-    ) -> Self {
+    pub fn test_tls(address: SocketAddr, roots: Vec<CertificateDer<'static>>, name: &str) -> Self {
         Self {
             test: Some(Test {
                 address,
@@ -155,8 +151,7 @@ trait Stream: std::io::Read + Write + Send {}
 impl<T: std::io::Read + Write + Send> Stream for T {}
 
 fn connect_tcp(address: SocketAddr) -> Result<TcpStream, Error> {
-    let stream =
-        TcpStream::connect_timeout(&address, CONNECT).map_err(|_| Error::Unreachable)?;
+    let stream = TcpStream::connect_timeout(&address, CONNECT).map_err(|_| Error::Unreachable)?;
     stream
         .set_read_timeout(Some(QUIET))
         .and_then(|()| stream.set_write_timeout(Some(QUIET)))
@@ -291,7 +286,9 @@ impl Session {
         match (session, address.split_once('@')) {
             (Err(Error::Refused), Some((name, _)))
                 if source == Source::Apple
-                    && icloud.iter().any(|end| address.to_lowercase().ends_with(end)) =>
+                    && icloud
+                        .iter()
+                        .any(|end| address.to_lowercase().ends_with(end)) =>
             {
                 Self::sign_in(source, name, password, rules)
             }
@@ -299,12 +296,7 @@ impl Session {
         }
     }
 
-    fn sign_in(
-        source: Source,
-        user: &str,
-        password: &str,
-        rules: &Rules,
-    ) -> Result<Self, Error> {
+    fn sign_in(source: Source, user: &str, password: &str, rules: &Rules) -> Result<Self, Error> {
         // Checked before anything is connected.
         let login = Command::Login(user, password);
         login.words()?;
@@ -469,7 +461,13 @@ fn done(command: &Command<'_>, status: &str) -> Result<(), Error> {
     if upper.starts_with("OK") {
         return Ok(());
     }
-    let waits = ["[UNAVAILABLE]", "[LIMIT]", "[INUSE]", "TOO MANY", "TRY AGAIN"];
+    let waits = [
+        "[UNAVAILABLE]",
+        "[LIMIT]",
+        "[INUSE]",
+        "TOO MANY",
+        "TRY AGAIN",
+    ];
     if waits.iter().any(|word| upper.contains(word)) {
         return Err(Error::Busy);
     }

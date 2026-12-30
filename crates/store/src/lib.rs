@@ -3,6 +3,7 @@
 
 mod accounts;
 mod calendars;
+mod mail;
 mod sync;
 mod tasks;
 mod vault;
@@ -19,6 +20,7 @@ pub use calendars::{
     CALENDAR_COLORS, CalendarAccount, CalendarInfo, CalendarRecord, CalendarSnapshot,
     CalendarState, FetchedCalendar, FetchedEvent, KnownCalendar, MAX_ACCOUNTS, Read,
 };
+pub use mail::{MAX_MAILBOXES, MailAccount, MailChoice, MailCursor, MailFind};
 pub use sync::{PROTOCOL, Record, SyncAnswer, SyncRequest};
 pub use tasks::{List, Task, TaskData};
 pub use vault::{

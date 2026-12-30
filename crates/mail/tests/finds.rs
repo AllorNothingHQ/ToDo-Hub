@@ -87,12 +87,23 @@ fn an_invitation_is_added_updated_and_cancelled_by_its_sender() {
 fn a_stranger_cannot_change_or_cancel_and_only_the_person_can_allow_it() {
     let mut mail = Mailbox::default();
     mail.take(&invitation(SAM, "u1", "Planning", 3, 0, "REQUEST"));
-    mail.take(&invitation(MALLORY, "u1", "Planning at my place", 5, 9, "REQUEST"));
+    mail.take(&invitation(
+        MALLORY,
+        "u1",
+        "Planning at my place",
+        5,
+        9,
+        "REQUEST",
+    ));
     mail.take(&invitation(MALLORY, "u1", "Planning", 3, 9, "CANCEL"));
     assert_eq!(mail.titles(), ["Planning"]);
     let waiting = mail.waiting();
     assert_eq!(waiting.len(), 2);
-    assert!(waiting.iter().all(|(_, f)| f.sender == "mallory@example.net"));
+    assert!(
+        waiting
+            .iter()
+            .all(|(_, f)| f.sender == "mallory@example.net")
+    );
 
     // The same sender with another organizer is not enough either.
     let forged = invitation(SAM, "u1", "Other", 5, 9, "REQUEST")
@@ -134,7 +145,10 @@ fn booking_data_gives_appointments_and_follows_its_provider() {
     let mut mail = Mailbox::default();
     mail.take(&train(RAIL, "R7", 3, "07:45", "ReservationConfirmed"));
     mail.take(&hotel("desk@quill.example.org", "H5", 6));
-    assert_eq!(mail.titles(), ["Stay at Pension Quill", "Train to Riverton"]);
+    assert_eq!(
+        mail.titles(),
+        ["Stay at Pension Quill", "Train to Riverton"]
+    );
     let train_record = shown(&mail.finds, &mail.choices);
     let links: Vec<_> = train_record
         .iter()
@@ -152,7 +166,11 @@ fn booking_data_gives_appointments_and_follows_its_provider() {
 
     std::thread::sleep(std::time::Duration::from_millis(1100));
     mail.take(&train(RAIL, "R7", 3, "08:15", "ReservationConfirmed"));
-    assert!(mail.shows().iter().any(|s| s.1.contains("08:15")), "{:?}", mail.shows());
+    assert!(
+        mail.shows().iter().any(|s| s.1.contains("08:15")),
+        "{:?}",
+        mail.shows()
+    );
     std::thread::sleep(std::time::Duration::from_millis(1100));
     mail.take(&train(RAIL, "R7", 3, "08:15", "ReservationCancelled"));
     assert_eq!(mail.titles(), ["Stay at Pension Quill"]);
@@ -195,7 +213,10 @@ fn a_date_in_ordinary_text_waits_for_the_person() {
         "Sale",
         &format!("Our sale event ends {}.", spoken(5)),
     )
-    .replace("MIME-Version", "List-Unsubscribe: <mailto:x@example.org>\r\nMIME-Version");
+    .replace(
+        "MIME-Version",
+        "List-Unsubscribe: <mailto:x@example.org>\r\nMIME-Version",
+    );
     other.take(&newsletter);
     assert!(other.finds.is_empty(), "{:?}", other.finds);
 }
@@ -204,7 +225,14 @@ fn a_date_in_ordinary_text_waits_for_the_person() {
 fn one_sender_cannot_fill_the_calendar() {
     let mut mail = Mailbox::default();
     for number in 0..PER_SENDER + 30 {
-        mail.take(&invitation(MALLORY, &format!("s{number}"), "Win big", 3, 0, "REQUEST"));
+        mail.take(&invitation(
+            MALLORY,
+            &format!("s{number}"),
+            "Win big",
+            3,
+            0,
+            "REQUEST",
+        ));
     }
     assert_eq!(mail.shows().len() + mail.waiting().len(), PER_SENDER + 10);
     mail.take(&invitation(SAM, "ok", "Planning", 3, 0, "REQUEST"));
@@ -214,9 +242,8 @@ fn one_sender_cannot_fill_the_calendar() {
 #[test]
 fn broken_and_hostile_mails_break_nothing() {
     let now = jiff::Timestamp::now().as_millisecond();
-    let calendar = |body: &str| {
-        format!("From: a@example.org\r\nContent-Type: text/calendar\r\n\r\n{body}")
-    };
+    let calendar =
+        |body: &str| format!("From: a@example.org\r\nContent-Type: text/calendar\r\n\r\n{body}");
     let html = |body: &str| format!("From: a@example.org\r\nContent-Type: text/html\r\n\r\n{body}");
     let nested = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n".repeat(2000);
     let odd = [
@@ -242,10 +269,16 @@ fn broken_and_hostile_mails_break_nothing() {
     ];
     let started = std::time::Instant::now();
     for raw in &odd {
-        assert!(read(raw.as_bytes(), now).len() <= 12, "{}", &raw[..raw.len().min(60)]);
+        assert!(
+            read(raw.as_bytes(), now).len() <= 12,
+            "{}",
+            &raw[..raw.len().min(60)]
+        );
     }
     // Bytes that are no text at all.
-    let noise: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    let noise: Vec<u8> = (0..100_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
     let _ = read(&noise, now);
     assert!(started.elapsed().as_secs() < 60);
 }
@@ -254,8 +287,10 @@ fn broken_and_hostile_mails_break_nothing() {
 fn two_senders_in_one_mail_are_not_trusted() {
     let mut mail = Mailbox::default();
     mail.take(&invitation(SAM, "u1", "Planning", 3, 0, "REQUEST"));
-    let both = invitation(SAM, "u1", "Planning", 3, 5, "CANCEL")
-        .replace("From: Sam Example <sam@example.org>", "From: sam@example.org, mallory@example.net");
+    let both = invitation(SAM, "u1", "Planning", 3, 5, "CANCEL").replace(
+        "From: Sam Example <sam@example.org>",
+        "From: sam@example.org, mallory@example.net",
+    );
     mail.take(&both);
     assert_eq!(mail.titles(), ["Planning"]);
 }

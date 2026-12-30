@@ -403,10 +403,7 @@ fn main_part(record: &mut Record, event: &Event, zones: &zones::Zones) {
         .filter(|rule| rule.len() <= MAX_RULE)
         .take(MAX_RULES)
         .collect();
-    record.extra = event
-        .all("RDATE")
-        .flat_map(|p| moments(p, zones))
-        .collect();
+    record.extra = event.all("RDATE").flat_map(|p| moments(p, zones)).collect();
     record.skipped = event
         .all("EXDATE")
         .flat_map(|p| moments(p, zones))
@@ -465,7 +462,10 @@ pub fn invitations(source: &str) -> Vec<Invitation> {
     let Some((events, zones, method)) = read(source) else {
         return Vec::new();
     };
-    if !matches!(method.as_str(), "" | "REQUEST" | "PUBLISH" | "CANCEL" | "ADD") {
+    if !matches!(
+        method.as_str(),
+        "" | "REQUEST" | "PUBLISH" | "CANCEL" | "ADD"
+    ) {
         return Vec::new();
     }
     let mut found: Vec<Invitation> = Vec::new();

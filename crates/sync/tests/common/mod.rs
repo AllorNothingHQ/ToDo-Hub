@@ -45,6 +45,7 @@ pub struct Server {
     pub cookie: String,
     calendars: Rules,
     google: Endpoints,
+    mail: todo_hub_mail::Rules,
 }
 
 /// Invented for each run.
@@ -68,17 +69,22 @@ impl Server {
     }
 
     pub fn with_calendars(calendars: Rules) -> Self {
-        Self::with(calendars, Endpoints::default())
+        Self::with(calendars, Endpoints::default(), Default::default())
+    }
+
+    pub fn with_mail(mail: todo_hub_mail::Rules) -> Self {
+        Self::with(Rules::default(), Endpoints::default(), mail)
     }
 
     pub fn with_google(google: Endpoints) -> Self {
-        Self::with(Rules::default(), google)
+        Self::with(Rules::default(), google, Default::default())
     }
 
-    fn with(calendars: Rules, google: Endpoints) -> Self {
+    fn with(calendars: Rules, google: Endpoints, mail: todo_hub_mail::Rules) -> Self {
         let mut server = Self {
             calendars,
             google,
+            mail,
             folder: tempfile::tempdir().unwrap(),
             runtime: tokio::runtime::Runtime::new().unwrap(),
             address: "127.0.0.1:0".parse().unwrap(),
@@ -99,6 +105,7 @@ impl Server {
             auth_username: "sample".into(),
             calendars: self.calendars.clone(),
             google: self.google.clone(),
+            mail: self.mail.clone(),
             ..Config::default()
         };
         let codes = self.codes.clone();

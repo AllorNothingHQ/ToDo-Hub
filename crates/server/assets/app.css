@@ -6,6 +6,7 @@
   --danger: #c62828; --danger-soft: #fde8e8; --danger-text: #a51c1c;
   --warn-soft: #fff4d6; --warn-text: #7a4f00;
   --cal-1: #0a6db5; --cal-2: #2e7d32; --cal-3: #6b4fbb; --cal-4: #b35c00; --cal-5: #007c89; --cal-6: #b03a78;
+  --cal-mail: #8a6d00;
   --shadow: 0 8px 28px rgb(0 0 0 / .22);
   color-scheme: light;
 }
@@ -15,7 +16,7 @@
   --accent: #4db2ff; --accent-text: #1c1c1e; --accent-soft: #13324a; --accent-soft-text: #8fd0ff;
   --danger: #ff6b6b; --danger-soft: #3a1c1c; --danger-text: #ff8a80;
   --warn-soft: #3a2f12; --warn-text: #ffc94d;
-  --cal-1: #4db2ff; --cal-2: #5fd068; --cal-3: #b39dff; --cal-4: #ffab4d; --cal-5: #4dd0dc; --cal-6: #ff8ac4;
+  --cal-1: #4db2ff; --cal-2: #5fd068; --cal-3: #b39dff; --cal-4: #ffab4d; --cal-5: #4dd0dc; --cal-6: #ff8ac4; --cal-mail: #e0c04a;
   color-scheme: dark;
 } }
 :root[data-theme=dark] {
@@ -24,7 +25,7 @@
   --accent: #4db2ff; --accent-text: #1c1c1e; --accent-soft: #13324a; --accent-soft-text: #8fd0ff;
   --danger: #ff6b6b; --danger-soft: #3a1c1c; --danger-text: #ff8a80;
   --warn-soft: #3a2f12; --warn-text: #ffc94d;
-  --cal-1: #4db2ff; --cal-2: #5fd068; --cal-3: #b39dff; --cal-4: #ffab4d; --cal-5: #4dd0dc; --cal-6: #ff8ac4;
+  --cal-1: #4db2ff; --cal-2: #5fd068; --cal-3: #b39dff; --cal-4: #ffab4d; --cal-5: #4dd0dc; --cal-6: #ff8ac4; --cal-mail: #e0c04a;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -153,6 +154,9 @@ details.under form { margin: 6px 0 0; }
 /* Calendar. A calendar's color is only ever a bar or a dot. */
 .cal-1 { --c: var(--cal-1); } .cal-2 { --c: var(--cal-2); } .cal-3 { --c: var(--cal-3); }
 .cal-4 { --c: var(--cal-4); } .cal-5 { --c: var(--cal-5); } .cal-6 { --c: var(--cal-6); }
+.cal-mail { --c: var(--cal-mail); }
+.row > .buttons { flex: none; align-self: center; }
+@media (max-width: 720px) { .row:has(> .buttons) { flex-wrap: wrap; } .row > .buttons { flex-basis: 100%; } }
 .dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .dot.todo { width: 7px; height: 7px; border-radius: 2px; background: none; border: 1.5px solid var(--control); }
 .when { flex: none; width: 92px; border-left: 3px solid var(--c); border-radius: 2px; padding-left: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }

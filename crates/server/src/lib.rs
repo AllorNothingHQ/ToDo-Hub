@@ -8,6 +8,8 @@ mod calendars;
 mod desktop;
 mod google;
 pub mod handover;
+mod mail;
+mod mail_pages;
 mod notes;
 mod pages;
 
@@ -55,6 +57,8 @@ pub struct Config {
     pub calendars: Rules,
     /// Where Google is.
     pub google: Endpoints,
+    /// Where mail servers are.
+    pub mail: todo_hub_mail::Rules,
 }
 
 impl Config {
@@ -82,6 +86,7 @@ impl Config {
             cors_origins: var("CORS_ORIGINS").unwrap_or_default(),
             calendars: Rules::from_env(),
             google: Endpoints::from_env(),
+            mail: todo_hub_mail::Rules::from_env(),
         })
     }
 }
@@ -100,6 +105,8 @@ pub struct App {
     sealer: Sealer,
     calendars: Rules,
     fetching: calendars::Fetching,
+    mail: todo_hub_mail::Rules,
+    mailing: calendars::Fetching,
     google_endpoints: Endpoints,
     google: google::Google,
     /// Set when this server is the inside of the Windows app.
@@ -161,6 +168,8 @@ impl App {
             sealer,
             calendars: config.calendars,
             fetching: Default::default(),
+            mail: config.mail,
+            mailing: Default::default(),
             google_endpoints: config.google,
             google: Default::default(),
             desktop,
@@ -275,6 +284,18 @@ pub fn router(app: Arc<App>) -> Router {
             post(calendar_pages::remove_account),
         )
         .route("/calendars/refresh", post(calendar_pages::refresh))
+        .route("/accounts/mail", post(mail_pages::add))
+        .route("/accounts/mail/reuse", post(mail_pages::reuse))
+        .route("/accounts/mail/{id}/active", post(mail_pages::active))
+        .route("/accounts/mail/{id}/remove", post(mail_pages::remove))
+        .route("/settings/mail", post(mail_pages::save_settings))
+        .route("/review", get(mail_pages::page))
+        .route(
+            "/review/{id}",
+            get(mail_pages::edit_page).post(mail_pages::edit),
+        )
+        .route("/review/{id}/add", post(mail_pages::accept))
+        .route("/review/{id}/ignore", post(mail_pages::ignore))
         .route("/calendars/{id}", post(calendar_pages::choose))
         .route("/lists", get(pages::inbox_page).post(actions::add_list))
         .route(

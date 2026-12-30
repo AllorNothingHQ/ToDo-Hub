@@ -93,7 +93,8 @@ impl Fake {
 
     pub fn account(&self, address: &str, password: &str) {
         let mut data = lock(&self.data);
-        data.accounts.insert(address.to_owned(), password.to_owned());
+        data.accounts
+            .insert(address.to_owned(), password.to_owned());
         data.folders
             .entry((address.to_owned(), "INBOX".to_owned()))
             .or_insert(Folder {
@@ -180,7 +181,11 @@ impl Fake {
             let line = line.trim_end();
             let (tag, command) = line.split_once(' ').unwrap_or((line, ""));
             let words: Vec<&str> = command.split(' ').collect();
-            let name = words.first().copied().unwrap_or_default().to_ascii_uppercase();
+            let name = words
+                .first()
+                .copied()
+                .unwrap_or_default()
+                .to_ascii_uppercase();
             let mode = {
                 let mut data = lock(&self.data);
                 let kept = if name == "LOGIN" { "LOGIN" } else { command };
@@ -281,8 +286,8 @@ fn in_folder(folder: &mut Folder, words: &[&str], mode: Mode) -> Vec<u8> {
                 let month = part.next().unwrap_or_default();
                 let month = MONTHS.iter().position(|m| *m == month).unwrap_or(0);
                 let year = part.next().and_then(|y| y.parse().ok()).unwrap_or(2000);
-                let since = Date::new(year, i8::try_from(month + 1).unwrap_or(1), day)
-                    .expect("a date");
+                let since =
+                    Date::new(year, i8::try_from(month + 1).unwrap_or(1), day).expect("a date");
                 folder
                     .mails
                     .iter()
@@ -371,7 +376,11 @@ pub fn invitation(
     method: &str,
 ) -> String {
     let on = day(days).strftime("%Y%m%d");
-    let organizer = from.rsplit('<').next().unwrap_or(from).trim_end_matches('>');
+    let organizer = from
+        .rsplit('<')
+        .next()
+        .unwrap_or(from)
+        .trim_end_matches('>');
     let status = if method == "CANCEL" {
         "STATUS:CANCELLED\r\n"
     } else {

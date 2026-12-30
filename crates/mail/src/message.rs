@@ -37,9 +37,10 @@ fn line(value: &str) -> String {
 
 fn part_text(part: &MessagePart<'_>, limit: usize) -> Option<String> {
     // Decoding costs what the part weighs, which the fetch already bounds.
-    let text = part.text().map(|t| t.into_owned()).or_else(|| {
-        String::from_utf8(part.decoded().into_owned()).ok()
-    })?;
+    let text = part
+        .text()
+        .map(|t| t.into_owned())
+        .or_else(|| String::from_utf8(part.decoded().into_owned()).ok())?;
     let mut end = text.len().min(limit);
     while !text.is_char_boundary(end) {
         end -= 1;

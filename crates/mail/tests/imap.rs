@@ -34,15 +34,22 @@ fn read(fake: &Fake, known: Option<Cursor>, days: u32) -> Result<(Vec<String>, C
     )?;
     let mut subjects = Vec::new();
     let mut cursor = known;
-    read_folder(&mut session, "INBOX", known, days, now(), &mut |mails, next| {
-        for mail in mails {
-            let text = String::from_utf8_lossy(&mail).into_owned();
-            let line = text.lines().find(|l| l.starts_with("Subject:")).unwrap();
-            subjects.push(line["Subject: ".len()..].to_owned());
-        }
-        cursor = Some(next);
-        true
-    })?;
+    read_folder(
+        &mut session,
+        "INBOX",
+        known,
+        days,
+        now(),
+        &mut |mails, next| {
+            for mail in mails {
+                let text = String::from_utf8_lossy(&mail).into_owned();
+                let line = text.lines().find(|l| l.starts_with("Subject:")).unwrap();
+                subjects.push(line["Subject: ".len()..].to_owned());
+            }
+            cursor = Some(next);
+            true
+        },
+    )?;
     session.logout();
     Ok((subjects, cursor.unwrap()))
 }
@@ -57,7 +64,11 @@ fn only_reading_is_asked_and_nothing_changes() {
     let (subjects, cursor) = read(&fake, None, 90).unwrap();
     assert_eq!(subjects.len(), 45);
     assert_eq!(cursor.last_uid, 45);
-    assert_eq!(fake.mailboxes(), before, "a mail was marked, moved or deleted");
+    assert_eq!(
+        fake.mailboxes(),
+        before,
+        "a mail was marked, moved or deleted"
+    );
 
     let commands = fake.commands();
     let allowed = |c: &String| {

@@ -188,7 +188,11 @@ pub fn merge(
                 new.instance().cloned()
             };
             let changed = with_change(&old.record, Change { at: date, to });
-            if changed.changes.iter().all(|c| old.record.changes.contains(c)) {
+            if changed
+                .changes
+                .iter()
+                .all(|c| old.record.changes.contains(c))
+            {
                 return Vec::new();
             }
             if !trusted(old, &new) {
@@ -398,8 +402,7 @@ pub fn review<'a>(
     let mut waiting: Vec<_> = finds
         .iter()
         .filter(|(id, find)| {
-            find.state == State::Review
-                && !choices.get(*id).is_some_and(|c| c.added || c.ignored)
+            find.state == State::Review && !choices.get(*id).is_some_and(|c| c.added || c.ignored)
         })
         .collect();
     waiting.sort_by_key(|(_, find)| starts_on(find));

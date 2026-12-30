@@ -4468,7 +4468,6 @@ dependencies = [
 name = "todo-hub-mail"
 version = "0.0.1"
 dependencies = [
- "data-encoding",
  "html5ever",
  "jiff",
  "mail-parser",
@@ -4500,6 +4499,7 @@ dependencies = [
  "tempfile",
  "todo-hub-calendars",
  "todo-hub-core",
+ "todo-hub-mail",
  "todo-hub-store",
  "tokio",
  "tower",
@@ -4533,6 +4533,7 @@ dependencies = [
  "tempfile",
  "todo-hub-calendars",
  "todo-hub-core",
+ "todo-hub-mail",
  "todo-hub-server",
  "todo-hub-store",
  "todo-hub-vault",

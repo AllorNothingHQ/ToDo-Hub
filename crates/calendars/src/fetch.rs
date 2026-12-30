@@ -9,8 +9,8 @@ use crate::dav::{
     CALDAV, CALSERVER, Client, DAV, Error, Method, child, escape, prop, responses, status_of,
     text_of,
 };
-use crate::ics::{Record, parse};
 use crate::ics;
+use crate::ics::{Record, parse};
 
 pub const MAX_CALENDARS: usize = 50;
 const MAX_LISTED: usize = 10_000;

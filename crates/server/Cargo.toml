@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [features]
 # A build that can talk to a fake calendar server, for trials. Never released.
-test-server = ["todo-hub-calendars/test-server"]
+test-server = ["todo-hub-calendars/test-server", "todo-hub-mail/test-server"]
 
 [dependencies]
 aon-signin = { path = "../aon-signin", features = ["seal"] }
@@ -29,6 +29,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 todo-hub-calendars = { path = "../calendars" }
 todo-hub-core = { path = "../core" }
+todo-hub-mail = { path = "../mail" }
 todo-hub-store = { path = "../store" }
 anyhow = "1"
 axum = "0.8"
@@ -37,6 +38,7 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [dev-dependencies]
+todo-hub-mail = { path = "../mail", features = ["test-server"] }
 todo-hub-calendars = { path = "../calendars", features = ["test-server"] }
 aon-signin = { path = "../aon-signin" }
 jiff = "0.2"
