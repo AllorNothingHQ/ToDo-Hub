@@ -63,13 +63,13 @@ Only the Windows app can sign in: Google accepts an address on the computer you 
 When the app is connected to a server, the server reads the calendars, so the access has to get there, often over plain `http`:
 
 1. The app asks the server for a one-time key (`GET /api/google/offer`), makes its own, and sends client ID, client secret and refresh token sealed with what only those two can compute (X25519, HKDF-SHA256, AES-256-GCM) to `POST /api/google`. It keeps no refresh token.
-2. The server only holds it in memory, for 10 minutes. It asks Google nothing yet.
+2. The server only holds it in memory, for 10 minutes. It asks Google nothing yet. Three can wait at once; a fourth is refused, so that none is pushed out unseen.
 3. The app shows a code of 12 characters, computed from both public keys. A signed-in person types it on the server's Accounts page. Only then is the account added. Five wrong codes drop it.
 
 What this gives and does not:
 
 - Someone who only listens on the network learns nothing: neither the token nor the code opens the access.
-- A stolen device token alone adds no account. Its holder can put accounts of their own in front of you to approve; they cannot, without the code from your app, which you would not have.
+- A stolen device token can keep those three places and the offers busy, so that your own sign-in is not taken for a while. The name shown for a waiting account is what its PC sent; the address is read from Google after the code. A stolen device token alone adds no account. Its holder can put accounts of their own in front of you to approve; they cannot, without the code from your app, which you would not have.
 - Someone who can change what travels in your network could put their own key in between. Then the codes differ and the server refuses. To get past that they must also change the page you read and the form you send. Over `https`, or in a browser on the server itself, they cannot.
 - Such an active attacker who controls your browser's plain `http` session controls your ToDo-Hub anyway; that limit is the same as for your password.
 

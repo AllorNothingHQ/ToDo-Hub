@@ -82,6 +82,14 @@ fn plain(value: &str) -> bool {
     !value.is_empty() && value.len() <= VALUE_LIMIT && value.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// What became of an upload.
+pub(crate) enum Taken {
+    Waits,
+    /// Too many accounts wait already.
+    Full,
+    Junk,
+}
+
 impl App {
     pub(crate) fn google_revision(&self) -> u64 {
         self.google.revision.load(Ordering::SeqCst)
@@ -236,7 +244,7 @@ impl App {
     }
 
     /// Takes an upload. Nothing is kept or sent to Google until a person takes it on the page.
-    pub(crate) fn google_upload(&self, upload: &Upload) -> bool {
+    pub(crate) fn google_upload(&self, upload: &Upload) -> Taken {
         let key = {
             let mut offers = lock(&self.google.offers);
             let at = offers
@@ -245,10 +253,10 @@ impl App {
             at.map(|at| offers.remove(at).1)
         };
         let Some((secret, code)) = key.and_then(|key| key.open(upload)) else {
-            return false;
+            return Taken::Junk;
         };
         let Ok(handed) = serde_json::from_slice::<Handed>(&secret) else {
-            return false;
+            return Taken::Junk;
         };
         let credentials = handed.credentials;
         let words = [
@@ -262,12 +270,13 @@ impl App {
             || !address.contains('@')
             || address.chars().any(char::is_control)
         {
-            return false;
+            return Taken::Junk;
         }
         let mut pending = lock(&self.google.pending);
         pending.retain(|p| p.made.elapsed() < WAIT_LIMIT);
+        // Refused, not made room for: a waiting account is never pushed out unseen.
         if pending.len() >= MAX_PENDING {
-            pending.remove(0);
+            return Taken::Full;
         }
         pending.push(Pending {
             id: new_token(""),
@@ -279,7 +288,7 @@ impl App {
         });
         drop(pending);
         self.google_changed();
-        true
+        Taken::Waits
     }
 
     pub(crate) fn waiting_accounts(&self) -> Vec<Waiting> {

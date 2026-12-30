@@ -474,6 +474,17 @@ fn trouble_gives_the_right_error_and_takes_nothing_away() {
 }
 
 #[test]
+fn an_access_that_lost_a_permission_reads_nothing() {
+    let fake = fake();
+    let credentials = signed_in(&fake);
+    fake.narrow(ADDRESS);
+    fake.clear_log();
+    let error = fetch(&endpoints(&fake), &credentials, &[]).err();
+    assert_eq!(error, Some(Error::Permission));
+    assert_eq!(fake.log().len(), 1, "the calendar was asked anyway");
+}
+
+#[test]
 fn a_redirect_gets_no_secret_and_only_the_token_address_gets_a_post() {
     let fake = fake();
     let foreign = Fake::start();

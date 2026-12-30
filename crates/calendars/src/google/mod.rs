@@ -526,7 +526,7 @@ fn api<'a>(endpoints: &'a Endpoints, access: String) -> Api<'a> {
 }
 
 fn access(endpoints: &Endpoints, credentials: &Credentials) -> Result<Tokens, Error> {
-    token(
+    let tokens = token(
         endpoints,
         &[
             ("grant_type", "refresh_token"),
@@ -534,7 +534,12 @@ fn access(endpoints: &Endpoints, credentials: &Credentials) -> Result<Tokens, Er
             ("client_secret", &credentials.client_secret),
             ("refresh_token", &credentials.refresh_token),
         ],
-    )
+    )?;
+    // A refresh that names what it is good for must name both.
+    if tokens.scope.is_some() && !tokens.has_both() {
+        return Err(Error::Permission);
+    }
+    Ok(tokens)
 }
 
 /// The account's address and its calendars, without events. Proves that the access works.
@@ -543,10 +548,6 @@ pub fn look(
     credentials: &Credentials,
 ) -> Result<(String, Vec<Fetched>), Error> {
     let tokens = access(endpoints, credentials)?;
-    // A refresh names what it is good for.
-    if tokens.scope.is_some() && !tokens.has_both() {
-        return Err(Error::Permission);
-    }
     account(&api(endpoints, tokens.access))
 }
 

@@ -141,3 +141,19 @@ fn only_a_connected_pc_can_send_and_only_something_sealed() {
     assert!(pc.client.send_google(b"{}").is_err());
     assert!(!server.get("/accounts").contains("/accounts/pending/"));
 }
+
+#[test]
+fn a_full_queue_refuses_more_and_drops_nothing() {
+    let fake = Fake::start();
+    fake.account(ADDRESS);
+    let mut server = Server::with_google(Endpoints::test(&fake.url()));
+    let pc = Pc::connected(&mut server, "Desk");
+    let secret = signed_in(&fake);
+    for _ in 0..3 {
+        pc.client.send_google(&secret).unwrap();
+    }
+    let first = pending_path(&server.get("/accounts"));
+    let error = pc.client.send_google(&secret).unwrap_err();
+    assert!(error.contains("already wait"), "{error}");
+    assert_eq!(pending_path(&server.get("/accounts")), first);
+}

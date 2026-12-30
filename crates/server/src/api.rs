@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use todo_hub_store::{Error, SyncRequest};
 
 use crate::auth::Visitor;
+use crate::google::Taken;
 use crate::handover::Upload;
 use crate::{App, Failure};
 
@@ -150,11 +151,13 @@ async fn google_offer(State(app): State<Arc<App>>) -> Response {
 
 /// A sealed Google sign-in. It only waits until a signed-in person takes it.
 async fn google_upload(State(app): State<Arc<App>>, Json(upload): Json<Upload>) -> StatusCode {
-    if app.google_upload(&upload) {
-        tracing::info!("a PC sent a Google sign-in; it waits on the Accounts page");
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::BAD_REQUEST
+    match app.google_upload(&upload) {
+        Taken::Waits => {
+            tracing::info!("a PC sent a Google sign-in; it waits on the Accounts page");
+            StatusCode::NO_CONTENT
+        }
+        Taken::Full => StatusCode::TOO_MANY_REQUESTS,
+        Taken::Junk => StatusCode::BAD_REQUEST,
     }
 }
 

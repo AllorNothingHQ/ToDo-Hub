@@ -313,6 +313,7 @@ impl Link for Client {
 
     fn send_google(&self, secret: &[u8]) -> Result<String, String> {
         const NOT_SENT: &str = "The server did not take the sign-in. Update it and try again.";
+        const FULL: &str = "Other accounts already wait on the server. Add or refuse them there, then sign in again.";
         let server = lock(&self.status)
             .server
             .clone()
@@ -343,6 +344,7 @@ impl Link for Client {
             .map_err(|_| UNREACHABLE.to_owned())?;
         match response.status().as_u16() {
             204 => Ok(code),
+            429 => Err(FULL.to_owned()),
             _ => Err(NOT_SENT.to_owned()),
         }
     }

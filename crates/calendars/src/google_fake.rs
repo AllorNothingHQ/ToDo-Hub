@@ -202,6 +202,15 @@ impl Fake {
         state.access.retain(|_, whose| whose != address);
     }
 
+    /// The person took back one of the two permissions: refreshes name only the other.
+    pub fn narrow(&self, address: &str) {
+        for (whose, scope) in lock(&self.state).grants.values_mut() {
+            if whose == address {
+                SCOPES[0].clone_into(scope);
+            }
+        }
+    }
+
     /// Markers handed out so far are too old from now on.
     pub fn forget_markers(&self) {
         let mut state = lock(&self.state);

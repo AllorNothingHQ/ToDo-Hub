@@ -174,6 +174,21 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_gives_a_known_secret_is_refused() {
+        // A point of low order: the shared secret would be all zeroes, so anyone would know it.
+        let weak = BASE64.encode(&[0; 32]);
+        let offer = Offer {
+            id: "1".to_owned(),
+            key: weak.clone(),
+        };
+        assert!(seal(&offer, b"words").is_none());
+        let server = ServerKey::new().unwrap();
+        let (mut upload, _) = seal(&self::offer(&server), b"words").unwrap();
+        upload.key = weak;
+        assert!(server.open(&upload).is_none());
+    }
+
+    #[test]
     fn a_changed_message_does_not_open() {
         let server = ServerKey::new().unwrap();
         let (mut upload, _) = seal(&offer(&server), b"words").unwrap();

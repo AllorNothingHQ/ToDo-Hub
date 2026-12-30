@@ -429,7 +429,7 @@ fn waiting_part(app: &App) -> Html {
     html! {
         @for waiting in app.waiting_accounts() {
             div.panel.fields {
-                p { "A connected PC wants to add the Google account " b { (waiting.address) } " to this server." }
+                p { "A connected PC wants to add a Google account to this server. The PC calls it " b { (waiting.address) } "." }
                 form.fields method="post" action={ "/accounts/pending/" (waiting.id) } {
                     label { span { "Code the Windows app shows" } input type="text" name="code" required maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"; }
                     div.buttons { button { "Add account" } }
