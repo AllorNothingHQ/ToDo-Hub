@@ -1270,6 +1270,7 @@ version = "0.0.1"
 dependencies = [
  "jiff",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "todo-hub-core",
