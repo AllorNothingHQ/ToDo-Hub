@@ -344,6 +344,7 @@ fn add_part(app: &App, address: &str, open: bool) -> Html {
 
 fn account_part(
     view: &View,
+    reading: bool,
     account: &CalendarAccount,
     calendars: &[CalendarInfo],
     connected: bool,
@@ -357,7 +358,9 @@ fn account_part(
                         span { "Apple" }
                         @if account.server { span { "Fetched by the server" } }
                         @else if connected { span { "Fetched by this computer" } }
-                        @if let Some(at) = account.fetched_at {
+                        @if reading {
+                            span { "Reading the calendars now. A large one takes a while." }
+                        } @else if let Some(at) = account.fetched_at {
                             span { "Fetched " (moment(&view.zone, at, view.today)) }
                         }
                     }
@@ -414,7 +417,7 @@ fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Htm
         }
         p.muted { "ToDo-Hub only reads your calendars. It never changes or deletes anything there." }
         @if let Some(error) = error { p.message.bad role="alert" { (error) } }
-        @for account in &accounts { (account_part(&view, account, &calendars, connected)) }
+        @for account in &accounts { (account_part(&view, app.fetching.reads(&account.id), account, &calendars, connected)) }
         @if accounts.is_empty() { p.empty { "No account yet. Linked calendars show their appointments on Today, Upcoming and Calendar." } }
         (add_part(app, address, error.is_some() || accounts.is_empty()))
     };

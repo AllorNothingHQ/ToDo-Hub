@@ -93,8 +93,7 @@ pub struct App {
     /// Seals calendar passwords with the key file in the data folder.
     sealer: Sealer,
     calendars: Rules,
-    /// Held during a fetch, so that two never run at once.
-    fetching: Mutex<()>,
+    fetching: calendars::Fetching,
     /// Set when this server is the inside of the Windows app.
     desktop: Option<Desktop>,
 }
@@ -153,7 +152,7 @@ impl App {
             pairing: Mutex::default(),
             sealer,
             calendars: config.calendars,
-            fetching: Mutex::default(),
+            fetching: Default::default(),
             desktop,
         });
         app.ensure_setup_code()?;

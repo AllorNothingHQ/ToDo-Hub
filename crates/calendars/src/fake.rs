@@ -46,6 +46,8 @@ pub enum Mode {
     DeepHidden,
     /// Error 500.
     Broken,
+    /// Error 500 once this many reads of events were answered.
+    BrokenAfter(usize),
     /// Sends every request to this address.
     Redirect(String),
     /// Says the calendars are on this other server.
@@ -80,6 +82,8 @@ struct State {
     mode: Mode,
     log: Vec<Logged>,
     version: u64,
+    /// Reads of events that were answered.
+    reads: usize,
 }
 
 #[derive(Clone)]
@@ -159,7 +163,9 @@ impl Fake {
     }
 
     pub fn mode(&self, mode: Mode) {
-        lock(&self.state).mode = mode;
+        let mut state = lock(&self.state);
+        state.mode = mode;
+        state.reads = 0;
     }
 
     pub fn log(&self) -> Vec<Logged> {
@@ -358,7 +364,15 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
             path: request.path.clone(),
             authorization: request.authorization.is_some(),
         });
-        answer(&state, &request)
+        let reading = request.body.contains("calendar-multiget");
+        let answered = match state.mode {
+            Mode::BrokenAfter(n) if reading && state.reads >= n => {
+                ("500 Internal Server Error", String::new(), String::new())
+            }
+            _ => answer(&state, &request),
+        };
+        state.reads += usize::from(reading);
+        answered
     };
     let _ = write!(
         stream,

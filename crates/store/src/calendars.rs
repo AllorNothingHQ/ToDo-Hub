@@ -25,7 +25,7 @@ const MIRRORED: &str = "calendar_mirrored_rev";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalendarAccount {
     pub id: String,
-    /// The kind of account: `apple`.
+    /// The kind of account: `apple` or `google`.
     pub source: String,
     pub address: String,
     /// Fetched by the connected server, not here.
@@ -61,14 +61,28 @@ pub struct CalendarRecord {
     pub record: String,
 }
 
+/// How far a fetch read one calendar, which says what may be removed from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// Not looked into: nothing of it changes.
+    Nothing,
+    /// The whole calendar: what is not in `present` is gone.
+    All,
+    /// What changed since the marker: what is in `removed` is gone.
+    Changes,
+    /// Some of it: nothing is gone, and the old marker stays.
+    Part,
+}
+
 /// What a fetch found in one calendar.
 #[derive(Debug, Clone)]
 pub struct FetchedCalendar {
     pub href: String,
     pub name: String,
     pub marker: Option<String>,
-    pub unchanged: bool,
+    pub read: Read,
     pub present: Vec<String>,
+    pub removed: Vec<String>,
     pub changed: Vec<FetchedEvent>,
 }
 
@@ -140,11 +154,13 @@ fn delete_account(tx: &Transaction<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Keeps what a fetch of one account found. Does nothing if the account is gone.
-fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar]) -> Result<()> {
+/// Keeps what a fetch of one account found. Does nothing if the account is gone. `whole`: every
+/// calendar of the account is in `found`, so one that is missing is gone.
+fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar], whole: bool) -> Result<()> {
     let there = tx.execute(
-        "UPDATE calendar_accounts SET fetched_at = ?2 WHERE id = ?1 AND server = 0",
-        params![account, now_ms()],
+        "UPDATE calendar_accounts SET fetched_at = CASE WHEN ?3 THEN ?2 ELSE fetched_at END
+             WHERE id = ?1 AND server = 0",
+        params![account, now_ms(), whole],
     )?;
     if there == 0 {
         return Ok(());
@@ -162,31 +178,42 @@ fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar]) -> Resul
         .prepare("SELECT id FROM calendars WHERE account_id = ?1")?
         .query_map([account], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in old.iter().filter(|id| !ids.contains(*id)) {
+    for id in old.iter().filter(|id| whole && !ids.contains(*id)) {
         delete_calendar(tx, id)?;
         differs = true;
     }
     for calendar in found {
         let id = calendar_id(account, &calendar.href);
         differs |= tx.execute(
-            "INSERT INTO calendars (id, account_id, href, name, marker)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO calendars (id, account_id, href, name)
+                 VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (id) DO UPDATE SET name = ?4 WHERE name <> ?4",
-            params![id, account, calendar.href, calendar.name, calendar.marker],
+            params![id, account, calendar.href, calendar.name],
         )? > 0;
-        if calendar.unchanged {
+        if calendar.read == Read::Nothing {
             continue;
         }
-        tx.execute(
-            "UPDATE calendars SET marker = ?2 WHERE id = ?1",
-            params![id, calendar.marker],
-        )?;
-        let present: HashSet<&str> = calendar.present.iter().map(String::as_str).collect();
-        let kept: Vec<String> = tx
-            .prepare("SELECT href FROM calendar_events WHERE calendar_id = ?1")?
-            .query_map([&id], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for href in kept.iter().filter(|h| !present.contains(h.as_str())) {
+        if calendar.read != Read::Part {
+            tx.execute(
+                "UPDATE calendars SET marker = ?2 WHERE id = ?1",
+                params![id, calendar.marker],
+            )?;
+        }
+        let gone: Vec<String> = match calendar.read {
+            Read::All => {
+                let present: HashSet<&str> = calendar.present.iter().map(String::as_str).collect();
+                let kept: Vec<String> = tx
+                    .prepare("SELECT href FROM calendar_events WHERE calendar_id = ?1")?
+                    .query_map([&id], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                kept.into_iter()
+                    .filter(|href| !present.contains(href.as_str()))
+                    .collect()
+            }
+            Read::Changes => calendar.removed.clone(),
+            Read::Nothing | Read::Part => Vec::new(),
+        };
+        for href in &gone {
             differs |= tx.execute(
                 "DELETE FROM calendar_events WHERE calendar_id = ?1 AND href = ?2",
                 [&id, href],
@@ -263,13 +290,14 @@ impl Store {
         Ok(found.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The id of this computer's own account with that address, or a new one.
-    pub fn calendar_account_id(&self, address: &str) -> Result<String> {
+    /// The id of this computer's own account of that kind and address, or a new one.
+    pub fn calendar_account_id(&self, source: &str, address: &str) -> Result<String> {
         let known: Option<String> = self
             .db
             .query_row(
-                "SELECT id FROM calendar_accounts WHERE server = 0 AND lower(address) = lower(?1)",
-                [address],
+                "SELECT id FROM calendar_accounts
+                 WHERE server = 0 AND source = ?1 AND lower(address) = lower(?2)",
+                [source, address],
                 |row| row.get(0),
             )
             .optional()?;
@@ -301,7 +329,7 @@ impl Store {
     ) -> Result<()> {
         let tx = self.transaction()?;
         save_account(&tx, id, source, address, sealed)?;
-        keep(&tx, id, found)?;
+        keep(&tx, id, found, true)?;
         tx.commit()?;
         Ok(())
     }
@@ -360,7 +388,15 @@ impl Store {
     /// Keeps what a fetch of one account found. Does nothing if the account is gone.
     pub fn apply_fetch(&self, account: &str, found: &[FetchedCalendar]) -> Result<()> {
         let tx = self.transaction()?;
-        keep(&tx, account, found)?;
+        keep(&tx, account, found, true)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Keeps what a fetch that stopped on the way had read. No calendar is removed by it.
+    pub fn apply_partial_fetch(&self, account: &str, found: &[FetchedCalendar]) -> Result<()> {
+        let tx = self.transaction()?;
+        keep(&tx, account, found, false)?;
         tx.commit()?;
         Ok(())
     }
@@ -528,9 +564,12 @@ impl Store {
             let twins: Vec<String> = tx
                 .prepare(
                     "SELECT id FROM calendar_accounts
-                     WHERE id = ?1 OR (server = 0 AND lower(address) = lower(?2))",
+                     WHERE id = ?1
+                        OR (server = 0 AND source = ?2 AND lower(address) = lower(?3))",
                 )?
-                .query_map([&account.id, &account.address], |row| row.get(0))?
+                .query_map([&account.id, &account.source, &account.address], |row| {
+                    row.get(0)
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             for id in twins {
                 delete_account(&tx, &id)?;

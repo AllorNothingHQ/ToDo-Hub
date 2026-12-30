@@ -1,12 +1,15 @@
 //! Fetching the linked calendar accounts, and placing what was fetched on days. See
 //! docs/calendars.md.
 
-use std::sync::{Arc, PoisonError};
+use std::collections::HashSet;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use todo_hub_calendars::{Client, Error, Fetched, Known, Occurrence, Record, fetch, occurrences};
+use todo_hub_calendars::{
+    Client, Error, Fetched, Found, Known, Occurrence, Read, Record, fetch, look, occurrences,
+};
 use todo_hub_store::{
     CalendarAccount, CalendarInfo, CalendarRecord, FetchedCalendar, FetchedEvent, MAX_ACCOUNTS,
     Store,
@@ -18,6 +21,8 @@ use crate::App;
 const EVERY_MS: i64 = 15 * 60 * 1000;
 /// How often it is looked whether one is due.
 const LOOK: Duration = Duration::from_secs(30);
+/// How long a request waits for a fetch it started. A longer one goes on without it.
+const WAIT: Duration = Duration::from_secs(20);
 /// Appointments shown on one page, at most.
 const MAX_SHOWN: usize = 5000;
 /// The time one page spends on placing appointments, at most.
@@ -40,8 +45,14 @@ fn kept(found: Vec<Fetched>) -> Vec<FetchedCalendar> {
             href: calendar.href,
             name: calendar.name,
             marker: calendar.marker,
-            unchanged: calendar.unchanged,
+            read: match calendar.read {
+                Read::Nothing => todo_hub_store::Read::Nothing,
+                Read::All => todo_hub_store::Read::All,
+                Read::Changes => todo_hub_store::Read::Changes,
+                Read::Part => todo_hub_store::Read::Part,
+            },
             present: calendar.present,
+            removed: calendar.removed,
             changed: calendar
                 .changed
                 .into_iter()
@@ -69,15 +80,53 @@ fn known(store: &Store, account: &str) -> anyhow::Result<Vec<Known>> {
         .collect())
 }
 
+/// Which accounts are being read right now. Each has a thread of its own, so that a slow one
+/// holds up no other.
+#[derive(Default)]
+pub(crate) struct Fetching {
+    busy: Mutex<HashSet<String>>,
+    done: Condvar,
+}
+
+impl Fetching {
+    pub(crate) fn reads(&self, account: &str) -> bool {
+        lock(&self.busy).contains(account)
+    }
+
+    fn wait(&self, accounts: &[String], limit: Duration) {
+        let busy = lock(&self.busy);
+        let _ = self
+            .done
+            .wait_timeout_while(busy, limit, |busy| {
+                accounts.iter().any(|a| busy.contains(a))
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+/// Lets go of an account, also if the fetch panics.
+struct Turn<'a>(&'a Fetching, String);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.busy).remove(&self.1);
+        self.0.done.notify_all();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl App {
     /// The server a connected app syncs with.
     pub(crate) fn server_address(&self) -> Option<String> {
         self.desktop.as_ref()?.link.status().server
     }
 
-    /// Reads this computer's own accounts: those that are due, or all of them. Blocks.
-    pub fn fetch_calendars(&self, all: bool) -> anyhow::Result<()> {
-        let _one = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Reads this computer's own accounts: those that are due, or all of them. When all are
+    /// asked for, a person is waiting: this returns when they are read, or after [`WAIT`].
+    pub fn fetch_calendars(self: &Arc<Self>, all: bool) -> anyhow::Result<()> {
         let now = jiff::Timestamp::now().as_millisecond();
         let accounts = self.store().calendar_accounts()?;
         let due = |a: &&CalendarAccount| {
@@ -86,10 +135,32 @@ impl App {
                 .is_none_or(|at| now.saturating_sub(at) >= EVERY_MS || at > now);
             !a.server && !a.paused && (all || old)
         };
-        for account in accounts.iter().filter(due) {
-            self.fetch_account(account)?;
+        let started: Vec<String> = accounts
+            .iter()
+            .filter(due)
+            .map(|account| {
+                self.start_fetch(account.clone());
+                account.id.clone()
+            })
+            .collect();
+        if all {
+            self.fetching.wait(&started, WAIT);
         }
         Ok(())
+    }
+
+    /// Reads one account on a thread of its own, unless it is being read already.
+    fn start_fetch(self: &Arc<Self>, account: CalendarAccount) {
+        if !lock(&self.fetching.busy).insert(account.id.clone()) {
+            return;
+        }
+        let app = self.clone();
+        std::thread::spawn(move || {
+            let _turn = Turn(&app.fetching, account.id.clone());
+            if let Err(error) = app.fetch_account(&account) {
+                tracing::error!(error = %format!("{error:#}"), "calendars were not fetched");
+            }
+        });
     }
 
     fn fetch_account(&self, account: &CalendarAccount) -> anyhow::Result<()> {
@@ -102,34 +173,48 @@ impl App {
         let client = Client::new(self.calendars.clone(), &account.address, &password);
         // The database is free while Apple is asked.
         match fetch(&client, &known) {
-            Ok(found) => {
-                let store = self.store();
-                match store.apply_fetch(&account.id, &kept(found)) {
-                    Ok(()) => {}
-                    Err(todo_hub_store::Error::TooLarge) => {
-                        store.calendar_problem(&account.id, NOT_KEPT, false)?;
-                    }
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "a calendar account was not fetched");
-                self.store().calendar_problem(
-                    &account.id,
-                    &error.to_string(),
-                    error == Error::Refused,
-                )?;
-            }
+            Ok(found) => self.take(&account.id, found)?,
+            Err(error) => self.failed(&account.id, &error)?,
         }
         Ok(())
     }
 
-    /// Adds an account after Apple took the password. Blocks. The error is for the person.
-    pub(crate) fn add_apple_account(&self, address: &str, password: &str) -> Result<(), String> {
-        let failed = |error: &dyn std::fmt::Display| {
-            tracing::error!(%error, "an account was not added");
-            "Something went wrong. The log says what.".to_owned()
+    /// Keeps what a fetch found, also if it broke off on the way.
+    fn take(&self, account: &str, found: Found) -> anyhow::Result<()> {
+        let kept = kept(found.calendars);
+        let applied = {
+            let store = self.store();
+            match found.stopped {
+                None => store.apply_fetch(account, &kept),
+                Some(_) => store.apply_partial_fetch(account, &kept),
+            }
         };
+        match applied {
+            Ok(()) => {}
+            Err(todo_hub_store::Error::TooLarge) => {
+                self.store().calendar_problem(account, NOT_KEPT, false)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if let Some(error) = found.stopped {
+            self.failed(account, &error)?;
+        }
+        Ok(())
+    }
+
+    fn failed(&self, account: &str, error: &Error) -> anyhow::Result<()> {
+        tracing::warn!(%error, "a calendar account was not fetched");
+        self.store()
+            .calendar_problem(account, &error.to_string(), *error == Error::Refused)?;
+        Ok(())
+    }
+
+    /// Adds an account after Apple took the password. Blocks. The error is for the person.
+    pub(crate) fn add_apple_account(
+        self: &Arc<Self>,
+        address: &str,
+        password: &str,
+    ) -> Result<(), String> {
         if self.server_address().is_some() {
             return Err(
                 "This computer is connected to a server. Add the account there.".to_owned(),
@@ -149,31 +234,54 @@ impl App {
         if password.is_empty() || password.len() > PASSWORD_LIMIT {
             return Err("Enter the app-specific password.".to_owned());
         }
-        let _one = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
-        let (id, others) = {
-            let store = self.store();
-            let id = store.calendar_account_id(address).map_err(|e| failed(&e))?;
-            let accounts = store.calendar_accounts().map_err(|e| failed(&e))?;
-            let others = accounts.iter().filter(|a| a.id != id).count();
-            (id, others)
-        };
-        if others >= MAX_ACCOUNTS {
-            return Err(format!("ToDo-Hub links at most {MAX_ACCOUNTS} accounts."));
-        }
         let client = Client::new(self.calendars.clone(), address, &password);
-        let found = fetch(&client, &[]).map_err(|error| error.to_string())?;
-        let sealed = self
-            .sealer
-            .seal(&password, &owner(&id))
-            .map_err(|e| failed(&e))?;
-        let added = self
-            .store()
-            .add_calendar_account(&id, "apple", address, &sealed, &kept(found));
-        match added {
-            Ok(()) => Ok(()),
-            Err(todo_hub_store::Error::TooLarge) => Err(NOT_KEPT.to_owned()),
-            Err(error) => Err(failed(&error)),
+        let found = look(&client).map_err(|error| error.to_string())?;
+        self.keep_account("apple", address, &password, found)
+    }
+
+    /// Saves an account whose access works, then reads its calendars.
+    pub(crate) fn keep_account(
+        self: &Arc<Self>,
+        source: &str,
+        address: &str,
+        secret: &str,
+        calendars: Vec<Fetched>,
+    ) -> Result<(), String> {
+        let failed = |error: &dyn std::fmt::Display| {
+            tracing::error!(%error, "an account was not added");
+            "Something went wrong. The log says what.".to_owned()
+        };
+        let account = {
+            let store = self.store();
+            let id = store
+                .calendar_account_id(source, address)
+                .map_err(|e| failed(&e))?;
+            let accounts = store.calendar_accounts().map_err(|e| failed(&e))?;
+            if accounts.iter().filter(|a| a.id != id).count() >= MAX_ACCOUNTS {
+                return Err(format!("ToDo-Hub links at most {MAX_ACCOUNTS} accounts."));
+            }
+            let sealed = self
+                .sealer
+                .seal(secret, &owner(&id))
+                .map_err(|e| failed(&e))?;
+            store
+                .save_calendar_account(&id, source, address, &sealed)
+                .map_err(|e| failed(&e))?;
+            store
+                .apply_partial_fetch(&id, &kept(calendars))
+                .map_err(|e| failed(&e))?;
+            store
+                .calendar_accounts()
+                .map_err(|e| failed(&e))?
+                .into_iter()
+                .find(|a| a.id == id)
+        };
+        if let Some(account) = account {
+            let id = account.id.clone();
+            self.start_fetch(account);
+            self.fetching.wait(&[id], WAIT);
         }
+        Ok(())
     }
 
     /// Fetches in the background for as long as the program runs.
