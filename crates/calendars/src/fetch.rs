@@ -1,8 +1,7 @@
-//! One look at one account: finds its calendars and reads what changed in them. Any failure
-//! gives no result at all, so that a broken answer never removes appointments.
+//! One look at one account: finds its calendars and reads what changed in them. A failure never
+//! removes appointments: it gives no result, or only what had been read by then.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use http::Uri;
 
@@ -20,8 +19,6 @@ const MAX_RECORD: usize = 64 * 1024;
 /// All events of one look together, so that they can also be kept.
 const MAX_BYTES: usize = 12 * 1024 * 1024;
 const MAX_HREF: usize = 1000;
-/// A server that trickles may not hold up the other accounts for ever.
-const DEADLINE: Duration = Duration::from_secs(5 * 60);
 const PER_REQUEST: usize = 50;
 const NAME_LIMIT: usize = 100;
 
@@ -33,6 +30,8 @@ pub struct Known {
     pub marker: Option<String>,
     /// Each event's address and version.
     pub events: HashMap<String, String>,
+    /// What is kept of them, for a source that sends changes to a series on their own.
+    pub records: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,16 +42,36 @@ pub struct Event {
     pub record: Option<Record>,
 }
 
+/// How far one calendar was read, which says what may be removed from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// Not looked into: `present` and `changed` are empty.
+    Nothing,
+    /// All of it: `present` is every event there is now.
+    All,
+    /// What changed since the marker: `removed` is what is gone.
+    Changes,
+    /// Some of it, before the fetch broke off: nothing is known to be gone.
+    Part,
+}
+
+/// What one look at an account gave.
+#[derive(Debug, Clone)]
+pub struct Found<E = Error> {
+    pub calendars: Vec<Fetched>,
+    /// Why it broke off. `calendars` then holds what had been read by then.
+    pub stopped: Option<E>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Fetched {
     /// The calendar's path on the server, which stays when Apple moves it to another host.
     pub href: String,
     pub name: String,
     pub marker: Option<String>,
-    /// Nothing changed: `present` and `changed` are empty.
-    pub unchanged: bool,
-    /// Every event there is now.
+    pub read: Read,
     pub present: Vec<String>,
+    pub removed: Vec<String>,
     pub changed: Vec<Event>,
 }
 
@@ -218,17 +237,77 @@ fn read(client: &Client, calendar: &str, hrefs: &[String]) -> Result<Vec<Event>,
     Ok(events)
 }
 
-/// Reads an account. `known` is what the last fetch gave.
-pub fn fetch(client: &Client, known: &[Known]) -> Result<Vec<Fetched>, Error> {
-    let mut result = Vec::new();
-    let mut total = 0;
-    let mut bytes = 0;
-    let started = Instant::now();
-    let late = || (started.elapsed() > DEADLINE).then_some(Error::Unreachable);
-    for listed in calendars(client)? {
-        if let Some(error) = late() {
-            return Err(error);
+/// The account's calendars without their events, which proves that the password works.
+pub fn look(client: &Client) -> Result<Vec<Fetched>, Error> {
+    Ok(calendars(client)?
+        .into_iter()
+        .map(|listed| Fetched {
+            href: path_of(&listed.address),
+            name: listed.name,
+            marker: None,
+            read: Read::Part,
+            present: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        })
+        .collect())
+}
+
+/// Reads what changed in one calendar into `into`, which keeps what was read if it breaks off.
+fn calendar_events(
+    client: &Client,
+    address: &str,
+    before: Option<&Known>,
+    into: &mut Fetched,
+    size: &mut Size,
+) -> Result<(), Error> {
+    let mut wanted = Vec::new();
+    for (href, etag) in list(client, address)? {
+        if before.and_then(|b| b.events.get(&href)) != Some(&etag) {
+            wanted.push(href.clone());
         }
+        into.present.push(href);
+    }
+    size.changed += wanted.len();
+    if size.changed > MAX_CHANGED {
+        return Err(Error::TooLarge);
+    }
+    for some in wanted.chunks(PER_REQUEST) {
+        let events = read(client, address, some)?;
+        size.bytes += events
+            .iter()
+            .filter_map(|event| event.record.as_ref())
+            .filter_map(|record| serde_json::to_string(record).ok())
+            .map(|json| json.len())
+            .sum::<usize>();
+        if size.bytes > MAX_BYTES {
+            return Err(Error::TooLarge);
+        }
+        for gone in some
+            .iter()
+            .filter(|h| !events.iter().any(|e| &e.href == *h))
+        {
+            into.present.retain(|href| href != gone);
+        }
+        into.changed.extend(events);
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Size {
+    changed: usize,
+    bytes: usize,
+}
+
+/// Reads an account. `known` is what the last fetch gave. It takes as long as it takes: every
+/// request has its own limit, and the number of requests is bounded.
+pub fn fetch(client: &Client, known: &[Known]) -> Result<Found, Error> {
+    let listed = calendars(client)?;
+    let mut result = Vec::new();
+    let mut size = Size::default();
+    let mut stopped = None;
+    for listed in listed {
         let href = path_of(&listed.address);
         let before = known.iter().find(|calendar| calendar.href == href);
         let same =
@@ -237,46 +316,33 @@ pub fn fetch(client: &Client, known: &[Known]) -> Result<Vec<Fetched>, Error> {
             href,
             name: listed.name,
             marker: listed.marker,
-            unchanged: same,
+            read: Read::Nothing,
             present: Vec::new(),
+            removed: Vec::new(),
             changed: Vec::new(),
         };
-        if !same {
-            let mut wanted = Vec::new();
-            for (href, etag) in list(client, &listed.address)? {
-                if before.and_then(|b| b.events.get(&href)) != Some(&etag) {
-                    wanted.push(href.clone());
+        if !same && stopped.is_none() {
+            match calendar_events(client, &listed.address, before, &mut fetched, &mut size) {
+                Ok(()) => fetched.read = Read::All,
+                Err(error) => {
+                    fetched.read = Read::Part;
+                    fetched.present.clear();
+                    stopped = Some(error);
                 }
-                fetched.present.push(href);
-            }
-            total += wanted.len();
-            if total > MAX_CHANGED {
-                return Err(Error::TooLarge);
-            }
-            for some in wanted.chunks(PER_REQUEST) {
-                if let Some(error) = late() {
-                    return Err(error);
-                }
-                let events = read(client, &listed.address, some)?;
-                bytes += events
-                    .iter()
-                    .filter_map(|event| event.record.as_ref())
-                    .filter_map(|record| serde_json::to_string(record).ok())
-                    .map(|json| json.len())
-                    .sum::<usize>();
-                if bytes > MAX_BYTES {
-                    return Err(Error::TooLarge);
-                }
-                for gone in some
-                    .iter()
-                    .filter(|h| !events.iter().any(|e| &e.href == *h))
-                {
-                    fetched.present.retain(|href| href != gone);
-                }
-                fetched.changed.extend(events);
             }
         }
         result.push(fetched);
     }
-    Ok(result)
+    // With nothing read, there is nothing to hand back.
+    if let Some(error) = stopped
+        && !result
+            .iter()
+            .any(|c| c.read == Read::All || !c.changed.is_empty())
+    {
+        return Err(error);
+    }
+    Ok(Found {
+        calendars: result,
+        stopped,
+    })
 }

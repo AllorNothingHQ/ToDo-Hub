@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 pub use address::server_address;
 pub use notes::{Keeper, Keeping, Picker};
 use serde::{Deserialize, Serialize};
+use todo_hub_server::handover::{self, Offer};
 use todo_hub_server::{DATABASE, Link, LinkStatus};
 use todo_hub_store::{CalendarSnapshot, CalendarState, Store, SyncAnswer};
 #[cfg(windows)]
@@ -308,6 +309,44 @@ impl Link for Client {
             tracing::warn!(%error, "the server was not asked to fetch");
         }
         self.sync();
+    }
+
+    fn send_google(&self, secret: &[u8]) -> Result<String, String> {
+        const NOT_SENT: &str = "The server did not take the sign-in. Update it and try again.";
+        const FULL: &str = "Other accounts already wait on the server. Add or refuse them there, then sign in again.";
+        let server = lock(&self.status)
+            .server
+            .clone()
+            .ok_or_else(|| "This computer is not connected to a server.".to_owned())?;
+        let token = self.tokens.load()?.ok_or_else(|| REMOVED.to_owned())?;
+        let bearer = format!("Bearer {token}");
+        let mut response = self
+            .agent
+            .get(format!("{server}/api/google/offer"))
+            .header("Authorization", &bearer)
+            .call()
+            .map_err(|_| UNREACHABLE.to_owned())?;
+        match response.status().as_u16() {
+            200 => {}
+            401 => return Err(REMOVED.to_owned()),
+            _ => return Err(NOT_SENT.to_owned()),
+        }
+        let offer: Offer = response
+            .body_mut()
+            .read_json()
+            .map_err(|_| NOT_SENT.to_owned())?;
+        let (upload, code) = handover::seal(&offer, secret).ok_or_else(|| NOT_SENT.to_owned())?;
+        let response = self
+            .agent
+            .post(format!("{server}/api/google"))
+            .header("Authorization", &bearer)
+            .send_json(&upload)
+            .map_err(|_| UNREACHABLE.to_owned())?;
+        match response.status().as_u16() {
+            204 => Ok(code),
+            429 => Err(FULL.to_owned()),
+            _ => Err(NOT_SENT.to_owned()),
+        }
     }
 
     fn connect(&self, address: &str, code: &str, name: &str) -> Result<(), String> {

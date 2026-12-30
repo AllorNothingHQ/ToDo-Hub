@@ -20,6 +20,8 @@ test-server = ["todo-hub-calendars/test-server"]
 
 [dependencies]
 aon-signin = { path = "../aon-signin", features = ["seal"] }
+aws-lc-rs = "1"
+data-encoding = "2.6"
 getrandom = "0.4"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 maud = { version = "0.28", features = ["axum"] }
@@ -35,7 +37,6 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [dev-dependencies]
-data-encoding = "2.6"
 todo-hub-calendars = { path = "../calendars", features = ["test-server"] }
 aon-signin = { path = "../aon-signin" }
 jiff = "0.2"

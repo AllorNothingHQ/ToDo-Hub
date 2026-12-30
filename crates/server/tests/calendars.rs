@@ -268,3 +268,28 @@ async fn the_log_never_has_the_password() {
     let header = data_encoding::BASE64.encode(format!("{FIRST}:{}", *SECRET).as_bytes());
     assert!(!log.contains(SECRET.as_str()) && !log.contains(&header));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_fetch_that_breaks_off_keeps_what_it_read_and_goes_on() {
+    let fake = fake();
+    for number in 0..60 {
+        let name = format!("n{number:02}.ics");
+        fake.put(FIRST, "home", &name, &event(&name, "Many", 0, ""));
+    }
+    let site = site(&fake);
+    let mut visitor = site.claimed().await;
+    // 61 events are two reads; the second one fails.
+    fake.mode(Mode::BrokenAfter(1));
+    let answer = add(&mut visitor, FIRST, &SECRET).await;
+    assert_eq!(answer.location(), "/accounts", "{}", answer.body);
+    assert_eq!(site.store().calendar_records().unwrap().len(), 50);
+    let accounts = visitor.get("/accounts").await.body;
+    assert!(accounts.contains("error 500"), "the page does not say why");
+    assert!(!accounts.contains("not reachable"));
+
+    fake.mode(Mode::Normal);
+    fake.clear_log();
+    visitor.post("/calendars/refresh", &[]).await;
+    assert_eq!(site.store().calendar_records().unwrap().len(), 61);
+    assert!(!visitor.get("/accounts").await.body.contains("error 500"));
+}

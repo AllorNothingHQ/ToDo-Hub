@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use todo_hub_calendars::fake::{Fake, Mode, password};
-use todo_hub_calendars::{Client, Error, Fetched, Known, Rules, fetch};
+use todo_hub_calendars::{Client, Error, Fetched, Known, Read, Rules};
 
 const ADDRESS: &str = "someone@example.com";
 static PASSWORD: LazyLock<String> = LazyLock::new(password);
@@ -24,6 +24,15 @@ fn fake() -> Fake {
     fake
 }
 
+/// A fetch that has to go through.
+fn fetch(client: &Client, known: &[Known]) -> Result<Vec<Fetched>, Error> {
+    let found = todo_hub_calendars::fetch(client, known)?;
+    match found.stopped {
+        Some(error) => Err(error),
+        None => Ok(found.calendars),
+    }
+}
+
 fn client(fake: &Fake, password: &str) -> Client {
     Client::new(Rules::test(&fake.url()), ADDRESS, password)
 }
@@ -40,6 +49,7 @@ fn known(found: &[Fetched]) -> Vec<Known> {
                 .iter()
                 .map(|event| (event.href.clone(), event.etag.clone()))
                 .collect::<HashMap<_, _>>(),
+            records: HashMap::new(),
         })
         .collect()
 }
@@ -64,7 +74,11 @@ fn fetches_calendars_and_then_only_what_changed() {
 
     fake.clear_log();
     let second = fetch(&client, &known(&first)).unwrap();
-    assert!(second.iter().all(|c| c.unchanged && c.changed.is_empty()));
+    assert!(
+        second
+            .iter()
+            .all(|c| c.read == Read::Nothing && c.changed.is_empty())
+    );
     assert!(
         fake.log()
             .iter()
@@ -213,4 +227,39 @@ fn only_apple_hosts_over_https_are_apple() {
     ] {
         assert!(!rules.allows(bad), "{bad}");
     }
+}
+
+#[test]
+fn a_fetch_that_breaks_off_hands_back_what_it_read_and_goes_on_from_there() {
+    let fake = fake();
+    for number in 0..120 {
+        let name = format!("n{number:03}.ics");
+        fake.put(ADDRESS, "home", &name, &event(&name, "Many"));
+    }
+    let client = client(&fake, &PASSWORD);
+    // 121 events are three reads; the third one fails.
+    fake.mode(Mode::BrokenAfter(2));
+    let first = todo_hub_calendars::fetch(&client, &[]).unwrap();
+    assert_eq!(first.stopped, Some(Error::Status(500)));
+    let home = &first.calendars[0];
+    assert_eq!(
+        (home.read, home.changed.len(), home.present.len()),
+        (Read::Part, 100, 0)
+    );
+    assert_eq!(first.calendars[1].read, Read::Nothing);
+
+    fake.mode(Mode::Normal);
+    fake.clear_log();
+    let mut kept = known(&first.calendars);
+    // A calendar that was not read to its end keeps no marker.
+    kept.iter_mut().for_each(|calendar| calendar.marker = None);
+    let second = fetch(&client, &kept).unwrap();
+    assert_eq!(
+        (
+            second[0].read,
+            second[0].changed.len(),
+            second[0].present.len()
+        ),
+        (Read::All, 21, 121)
+    );
 }

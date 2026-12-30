@@ -14,6 +14,7 @@ use todo_hub_store::{CALENDAR_COLORS, CalendarAccount, CalendarInfo, Task};
 
 use crate::actions::local_path;
 use crate::calendars::{Appointment, appointments, load};
+use crate::google::State as SignInState;
 use crate::notes::Item;
 use crate::pages::{View, moment, shell};
 use crate::{App, Failure};
@@ -311,17 +312,17 @@ pub async fn calendar_page(
             },
         }
         @if app.store().calendar_accounts()?.is_empty() {
-            p.hint { "Only due dates show so far. " a href="/accounts" { "Add an Apple account" } " to see appointments." }
+            p.hint { "Only due dates show so far. " a href="/accounts" { "Add an account" } " to see appointments." }
         }
     };
     Ok(shell(&view, "Calendar", main))
 }
 
-/// The form to add an account, or where to do that instead.
-fn add_part(app: &App, address: &str, open: bool) -> Html {
+/// The form to add an Apple account, or where to do that instead.
+fn apple_part(app: &App, address: &str, open: bool) -> Html {
     if let Some(server) = app.server_address() {
         return html! {
-            p.muted { "This computer is connected to a server. Add accounts " a href={ (server) "/accounts" } { "on the server" } "; their appointments come here with sync." }
+            p.muted { "This computer is connected to a server. Add Apple accounts " a href={ (server) "/accounts" } { "on the server" } "; their appointments come here with sync." }
         };
     }
     html! {
@@ -342,22 +343,132 @@ fn add_part(app: &App, address: &str, open: bool) -> Html {
     }
 }
 
+/// How to make the Google app registration ToDo-Hub signs in with.
+fn google_guide() -> Html {
+    html! {
+        p.muted {
+            "Google needs your own free app registration. Do this once; the same one works for all your Google accounts."
+        }
+        ol.guide {
+            li { "Open " a href="https://console.cloud.google.com/" rel="noreferrer noopener" { "console.cloud.google.com" } " and make a project, for example ToDo-Hub." }
+            li { "Under APIs & Services, enable the Google Calendar API." }
+            li { "Open Google Auth Platform. Under Branding, give the app a name and your email address. Under Audience, choose External." }
+            li { "Still under Audience, choose Publish app, so that it is In production. In Testing, your access ends after 7 days." }
+            li { "Under Clients, create a client of the type Desktop app. Copy its client ID and client secret right away." }
+            li { "When you sign in, Google says it has not verified the app. It is your own: choose Advanced, then go on to it, and leave both calendar boxes ticked." }
+        }
+    }
+}
+
+/// Signing in at Google, which only the Windows app does.
+fn google_part(app: &App, open: bool) -> anyhow::Result<Html> {
+    if app.desktop.is_none() {
+        return Ok(html! {
+            p.muted {
+                "Google calendars need the ToDo-Hub Windows app: Google allows its sign-in only on the computer you use. "
+                "Connect the app to this server under Settings, then add the account under Accounts in the app."
+            }
+        });
+    }
+    let server = app.server_address();
+    let saved = app.saved_client()?;
+    Ok(app.sign_in_state(|state| {
+        let form = |error: Option<&str>| {
+            html! {
+                @if let Some(error) = error { p.message.bad role="alert" { (error) } }
+                details.add open[open || error.is_some()] {
+                    summary.button { "Add Google account" }
+                    form.panel.fields method="post" action="/accounts/google" {
+                        (google_guide())
+                        label { span { "Client ID" } input type="text" name="client_id" value=[saved.as_deref()] required maxlength="512" autocomplete="off" spellcheck="false"; }
+                        label {
+                            span { "Client secret" }
+                            input type="password" name="client_secret" required[saved.is_none()] maxlength="512" autocomplete="off"
+                                placeholder=[saved.is_some().then_some("Saved. Leave empty to use it again.")];
+                        }
+                        p.muted {
+                            "The sign-in opens in your browser and asks only to read your calendar list and events."
+                            @if server.is_some() { " The access then goes to your server, which reads the calendars." }
+                        }
+                        div.buttons { button { "Sign in with Google" } }
+                    }
+                }
+            }
+        };
+        let done = |words: &str| {
+            html! {
+                form method="post" action="/accounts/google/cancel" { button.quiet { (words) } }
+            }
+        };
+        match state {
+            SignInState::Idle => form(None),
+            SignInState::Failed(error) => form(Some(error)),
+            SignInState::Waiting(running) => html! {
+                div.panel.fields {
+                    p.message { "Finish the sign-in in your browser. It waits 5 minutes." }
+                    p.muted { "No browser window? " a href=(running.url) rel="noreferrer noopener" { "Open the Google sign-in" } "." }
+                    (done("Cancel"))
+                }
+            },
+            SignInState::Sent { address, code } => html! {
+                div.panel.fields {
+                    p { "The sign-in for " b { (address) } " went to your server. Open "
+                        @if let Some(server) = &server { a href={ (server) "/accounts" } { "Accounts on the server" } }
+                        @else { "Accounts on the server" }
+                        " and type this code there within 10 minutes:" }
+                    p.code { (code) }
+                    (done("Done"))
+                }
+            },
+        }
+    }))
+}
+
+/// Accounts a connected PC sent, which wait for the code the PC shows.
+fn waiting_part(app: &App) -> Html {
+    html! {
+        @for waiting in app.waiting_accounts() {
+            div.panel.fields {
+                p { "A connected PC wants to add a Google account to this server. The PC calls it " b { (waiting.address) } "." }
+                form.fields method="post" action={ "/accounts/pending/" (waiting.id) } {
+                    label { span { "Code the Windows app shows" } input type="text" name="code" required maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"; }
+                    div.buttons { button { "Add account" } }
+                }
+                form method="post" action={ "/accounts/pending/" (waiting.id) "/refuse" }
+                    data-confirm="Refuse this account? Nothing of it is kept." {
+                    button.quiet.danger { "Refuse" }
+                }
+            }
+        }
+    }
+}
+
 fn account_part(
     view: &View,
+    reading: bool,
     account: &CalendarAccount,
     calendars: &[CalendarInfo],
     connected: bool,
 ) -> Html {
+    let google = account.source == "google";
+    let question = if google {
+        "Remove this account? Its sign-in and appointments are deleted here and on connected PCs. \
+         Google still lists ToDo-Hub's access under your Google account; end it there if you want to."
+    } else {
+        "Remove this account? Its password and appointments are deleted here. Nothing changes at Apple."
+    };
     html! {
         div.panel.account {
             div.head {
                 div.body {
                     div.title { b { (account.address) } }
                     div.meta {
-                        span { "Apple" }
+                        span { @if google { "Google" } @else { "Apple" } }
                         @if account.server { span { "Fetched by the server" } }
                         @else if connected { span { "Fetched by this computer" } }
-                        @if let Some(at) = account.fetched_at {
+                        @if reading {
+                            span { "Reading the calendars now. A large one takes a while." }
+                        } @else if let Some(at) = account.fetched_at {
                             span { "Fetched " (moment(&view.zone, at, view.today)) }
                         }
                     }
@@ -366,12 +477,16 @@ fn account_part(
                     span.muted { "Remove it on the server." }
                 } @else {
                     form method="post" action={ "/accounts/" (account.id) "/remove" }
-                        data-confirm="Remove this account? Its password and appointments are deleted here. Nothing changes at Apple." {
+                        data-confirm=(question) {
                         button.quiet.danger aria-label={ "Remove " (account.address) } { "Remove" }
                     }
                 }
             }
             @if !account.problem.is_empty() { p.message.bad { (account.problem) } }
+            @if google && !account.server {
+                p.muted { "Removing keeps ToDo-Hub's access listed at Google. "
+                    a href="https://myaccount.google.com/permissions" rel="noreferrer noopener" { "Your Google account's connections" } "." }
+            }
             ul {
                 @for calendar in calendars.iter().filter(|c| c.account_id == account.id) {
                     li {
@@ -402,6 +517,7 @@ fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Htm
         (store.calendar_accounts()?, store.calendars()?)
     };
     let connected = app.server_address().is_some();
+    let google = google_part(app, false)?;
     let main = html! {
         div.top {
             h1 { "Accounts" }
@@ -414,9 +530,11 @@ fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Htm
         }
         p.muted { "ToDo-Hub only reads your calendars. It never changes or deletes anything there." }
         @if let Some(error) = error { p.message.bad role="alert" { (error) } }
-        @for account in &accounts { (account_part(&view, account, &calendars, connected)) }
+        (waiting_part(app))
+        @for account in &accounts { (account_part(&view, app.fetching.reads(&account.id), account, &calendars, connected)) }
         @if accounts.is_empty() { p.empty { "No account yet. Linked calendars show their appointments on Today, Upcoming and Calendar." } }
-        (add_part(app, address, error.is_some() || accounts.is_empty()))
+        (apple_part(app, address, error.is_some() && !address.is_empty()))
+        (google)
     };
     Ok(shell(&view, "Accounts", main))
 }
@@ -457,6 +575,61 @@ pub async fn remove_account(
     app.store().remove_calendar_account(&id)?;
     tracing::info!("a calendar account was removed");
     Ok(Redirect::to("/accounts").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct GoogleForm {
+    client_id: String,
+    #[serde(default)]
+    client_secret: String,
+}
+
+pub async fn sign_in_google(
+    State(app): State<Arc<App>>,
+    Form(form): Form<GoogleForm>,
+) -> Result<Response, Failure> {
+    let worker = app.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        worker.start_google_sign_in(&form.client_id, &form.client_secret)
+    })
+    .await?;
+    Ok(answered(&app, answer)?)
+}
+
+pub async fn cancel_google(State(app): State<Arc<App>>) -> Redirect {
+    app.cancel_google_sign_in();
+    Redirect::to("/accounts")
+}
+
+#[derive(Deserialize)]
+pub struct CodeForm {
+    code: String,
+}
+
+pub async fn take_pending(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Form(form): Form<CodeForm>,
+) -> Result<Response, Failure> {
+    let worker = app.clone();
+    let answer = tokio::task::spawn_blocking(move || worker.take_waiting(&id, &form.code)).await?;
+    Ok(answered(&app, answer)?)
+}
+
+pub async fn refuse_pending(State(app): State<Arc<App>>, Path(id): Path<String>) -> Redirect {
+    app.refuse_waiting(&id);
+    Redirect::to("/accounts")
+}
+
+fn answered(app: &App, answer: Result<(), String>) -> anyhow::Result<Response> {
+    Ok(match answer {
+        Ok(()) => Redirect::to("/accounts").into_response(),
+        Err(problem) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            accounts(app, Some(&problem), "")?,
+        )
+            .into_response(),
+    })
 }
 
 #[derive(Deserialize)]

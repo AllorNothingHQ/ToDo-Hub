@@ -77,6 +77,22 @@ fn open_in_browser(url: &Url) {
     }
 }
 
+/// Opens the Google sign-in. A test build can write the address to a file instead, so that a
+/// trial never opens the person's own browser.
+fn open_google_sign_in(address: &str) {
+    #[cfg(debug_assertions)]
+    if let Some(file) = std::env::var_os("TODOHUB_DEBUG_OPEN_FILE") {
+        if let Err(error) = std::fs::write(file, address) {
+            tracing::warn!(%error, "the address was not written");
+        }
+        return;
+    }
+    match Url::parse(address) {
+        Ok(url) => open_in_browser(&url),
+        Err(error) => tracing::warn!(%error, "the sign-in was not opened"),
+    }
+}
+
 /// The server inside the app, and what the window needs to use it.
 struct Inside {
     origin: Url,
@@ -118,6 +134,7 @@ fn serve(config: Config, picker: Picker) -> Result<Inside, Box<dyn std::error::E
             key: key.clone(),
             link: client.clone(),
             notes: keeper.clone(),
+            browser: Box::new(open_google_sign_in),
         },
     )?;
     let calendars = app.clone();

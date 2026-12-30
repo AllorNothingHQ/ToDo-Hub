@@ -59,6 +59,14 @@ impl Site {
     }
 
     pub fn with_calendars(calendars: todo_hub_calendars::Rules, desktop: Option<Desktop>) -> Self {
+        Self::with(calendars, Default::default(), desktop)
+    }
+
+    pub fn with(
+        calendars: todo_hub_calendars::Rules,
+        google: todo_hub_calendars::google::Endpoints,
+        desktop: Option<Desktop>,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let codes = Arc::new(Mutex::new(Vec::new()));
         let seen = codes.clone();
@@ -66,6 +74,7 @@ impl Site {
             data_dir: PathBuf::from(folder.path()),
             auth_username: "sample".into(),
             calendars,
+            google,
             ..Config::default()
         };
         let announce = move |code: &str| seen.lock().unwrap().push(code.to_owned());

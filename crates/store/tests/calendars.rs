@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use todo_hub_store::{FetchedCalendar, FetchedEvent, Store};
+use todo_hub_store::{FetchedCalendar, FetchedEvent, Read, Store};
 
 fn open(folder: &Path, name: &str) -> Store {
     Store::open(&folder.join(name)).unwrap()
@@ -13,7 +13,8 @@ fn calendar(href: &str, name: &str, events: &[(&str, &str, &str)]) -> FetchedCal
         href: href.into(),
         name: name.into(),
         marker: Some("1".into()),
-        unchanged: false,
+        read: Read::All,
+        removed: Vec::new(),
         present: events.iter().map(|e| e.0.into()).collect(),
         changed: events
             .iter()
@@ -27,9 +28,13 @@ fn calendar(href: &str, name: &str, events: &[(&str, &str, &str)]) -> FetchedCal
 }
 
 fn account(store: &Store, address: &str) -> String {
-    let id = store.calendar_account_id(address).unwrap();
+    account_of(store, "apple", address)
+}
+
+fn account_of(store: &Store, source: &str, address: &str) -> String {
+    let id = store.calendar_account_id(source, address).unwrap();
     store
-        .save_calendar_account(&id, "apple", address, "sealed-words")
+        .save_calendar_account(&id, source, address, "sealed-words")
         .unwrap();
     id
 }
@@ -80,9 +85,9 @@ fn a_fetch_adds_changes_and_removes() {
     let rev = store.calendar_rev().unwrap();
     // Nothing changed: nothing new for a PC or a page.
     let mut same = calendar("/h/", "Home", &[]);
-    same.unchanged = true;
+    same.read = Read::Nothing;
     let mut work = calendar("/w/", "Work", &[]);
-    work.unchanged = true;
+    work.read = Read::Nothing;
     store.apply_fetch(&id, &[same, work.clone()]).unwrap();
     assert_eq!(store.calendar_rev().unwrap(), rev);
 
@@ -290,6 +295,41 @@ fn a_session_five_database_opens_without_loss() {
     assert_eq!(color, 5);
 }
 
+/// A database as session 6 left it, with an Apple account and what was read from it.
+#[test]
+fn a_session_six_database_opens_without_loss() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("old.db");
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001.sql"),
+            include_str!("../migrations/0002.sql"),
+            include_str!("../migrations/0003.sql"),
+            include_str!("../migrations/0004.sql"),
+            include_str!("../migrations/0005.sql"),
+        ] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.pragma_update(None, "user_version", 5).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO calendar_accounts (id, source, address, sealed, fetched_at)
+              VALUES ('a1', 'apple', 'someone@example.com', 'sealed-words', 10);
+            INSERT INTO calendars (id, account_id, href, name, marker)
+              VALUES ('c1', 'a1', '/h/', 'Home', 'm1');
+            INSERT INTO calendar_events (calendar_id, href, etag, record)
+              VALUES ('c1', '/h/a', '1', 'one');"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let account = &store.calendar_accounts().unwrap()[0];
+    assert_eq!(account.address, "someone@example.com");
+    assert_eq!(account.sealed, "sealed-words");
+    assert_eq!(store.calendars().unwrap()[0].name, "Home");
+    assert_eq!(records(&store), ["one"]);
+}
+
 #[test]
 fn too_much_changes_nothing_and_keeps_the_account() {
     let folder = tempfile::tempdir().unwrap();
@@ -310,4 +350,90 @@ fn too_much_changes_nothing_and_keeps_the_account() {
     assert!(again.is_err());
     assert_eq!(records(&store), ["one"]);
     assert_eq!(store.calendar_accounts().unwrap()[0].sealed, "sealed-words");
+}
+
+/// An Apple Account can use a Gmail address: the two are two accounts.
+#[test]
+fn accounts_of_two_kinds_with_one_address_stay_apart() {
+    let folder = tempfile::tempdir().unwrap();
+    let server = open(folder.path(), "server.db");
+    let pc = open(folder.path(), "pc.db");
+    let apple = account_of(&pc, "apple", "someone@example.com");
+    let google = account_of(&pc, "google", "someone@example.com");
+    assert_ne!(apple, google);
+    assert_eq!(pc.calendar_accounts().unwrap().len(), 2);
+
+    // The server has the Google one only: the Apple one stays on the PC.
+    account_of(&server, "google", "Someone@example.com");
+    pc.apply_calendar_snapshot(&server.calendar_snapshot().unwrap())
+        .unwrap();
+    let left = pc.calendar_accounts().unwrap();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().any(|a| !a.server && a.source == "apple"));
+    assert!(left.iter().any(|a| a.server && a.source == "google"));
+}
+
+#[test]
+fn only_what_is_named_as_gone_leaves_a_calendar_that_was_read_by_changes() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path(), "a.db");
+    let id = account(&store, "someone@example.com");
+    let first = calendar("/h/", "Home", &[("a", "1", "one"), ("b", "1", "two")]);
+    store.apply_fetch(&id, &[first]).unwrap();
+
+    let mut changes = calendar("/h/", "Home", &[("c", "1", "three")]);
+    changes.read = Read::Changes;
+    changes.marker = Some("2".into());
+    changes.present.clear();
+    changes.removed = vec!["a".into(), "never-there".into()];
+    store.apply_fetch(&id, &[changes]).unwrap();
+    assert_eq!(records(&store), ["three", "two"]);
+    let marker = store.known_calendars(&id).unwrap()[0].marker.clone();
+    assert_eq!(marker.as_deref(), Some("2"));
+
+    // Nothing but a new marker: kept, and nothing new for a PC or a page.
+    let rev = store.calendar_rev().unwrap();
+    let mut empty = calendar("/h/", "Home", &[]);
+    empty.read = Read::Changes;
+    empty.marker = Some("3".into());
+    store.apply_fetch(&id, &[empty]).unwrap();
+    assert_eq!(store.calendar_rev().unwrap(), rev);
+    let marker = store.known_calendars(&id).unwrap()[0].marker.clone();
+    assert_eq!(marker.as_deref(), Some("3"));
+}
+
+#[test]
+fn a_fetch_that_did_not_finish_removes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path(), "a.db");
+    let id = account(&store, "someone@example.com");
+    store
+        .apply_fetch(
+            &id,
+            &[
+                calendar("/h/", "Home", &[("a", "1", "one")]),
+                calendar("/w/", "Work", &[("w", "1", "work")]),
+            ],
+        )
+        .unwrap();
+    let mut part = calendar("/h/", "Home", &[("b", "1", "two")]);
+    part.read = Read::Part;
+    part.marker = Some("9".into());
+    part.present.clear();
+    let mut new = calendar("/n/", "New", &[]);
+    new.read = Read::Part;
+    store.apply_partial_fetch(&id, &[part, new]).unwrap();
+    assert_eq!(records(&store), ["one", "two", "work"]);
+    assert_eq!(store.calendars().unwrap().len(), 3);
+    let known = store.known_calendars(&id).unwrap();
+    let marker = |href: &str| {
+        known
+            .iter()
+            .find(|c| c.href == href)
+            .unwrap()
+            .marker
+            .clone()
+    };
+    assert_eq!(marker("/h/").as_deref(), Some("1"), "not read to the end");
+    assert_eq!(marker("/n/"), None);
 }

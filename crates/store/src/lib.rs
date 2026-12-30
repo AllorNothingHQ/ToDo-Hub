@@ -17,7 +17,7 @@ use uuid::Uuid;
 pub use accounts::{Device, User};
 pub use calendars::{
     CALENDAR_COLORS, CalendarAccount, CalendarInfo, CalendarRecord, CalendarSnapshot,
-    CalendarState, FetchedCalendar, FetchedEvent, KnownCalendar, MAX_ACCOUNTS,
+    CalendarState, FetchedCalendar, FetchedEvent, KnownCalendar, MAX_ACCOUNTS, Read,
 };
 pub use sync::{PROTOCOL, Record, SyncAnswer, SyncRequest};
 pub use tasks::{List, Task, TaskData};

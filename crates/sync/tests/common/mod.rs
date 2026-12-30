@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use jiff::civil::{Date, date};
 use todo_hub_calendars::Rules;
+use todo_hub_calendars::google::Endpoints;
 use todo_hub_server::{App, Config, DATABASE, Link};
 use todo_hub_store::Store;
 use todo_hub_sync::{Client, TokenStore};
@@ -43,6 +44,7 @@ pub struct Server {
     codes: Arc<Mutex<Vec<String>>>,
     pub cookie: String,
     calendars: Rules,
+    google: Endpoints,
 }
 
 /// Invented for each run.
@@ -66,8 +68,17 @@ impl Server {
     }
 
     pub fn with_calendars(calendars: Rules) -> Self {
+        Self::with(calendars, Endpoints::default())
+    }
+
+    pub fn with_google(google: Endpoints) -> Self {
+        Self::with(Rules::default(), google)
+    }
+
+    fn with(calendars: Rules, google: Endpoints) -> Self {
         let mut server = Self {
             calendars,
+            google,
             folder: tempfile::tempdir().unwrap(),
             runtime: tokio::runtime::Runtime::new().unwrap(),
             address: "127.0.0.1:0".parse().unwrap(),
@@ -87,6 +98,7 @@ impl Server {
             data_dir: PathBuf::from(self.folder.path()),
             auth_username: "sample".into(),
             calendars: self.calendars.clone(),
+            google: self.google.clone(),
             ..Config::default()
         };
         let codes = self.codes.clone();
@@ -139,6 +151,17 @@ impl Server {
                 .to_owned();
         }
         answer.body_mut().read_to_string().unwrap()
+    }
+
+    pub fn get(&self, path: &str) -> String {
+        agent()
+            .get(format!("{}{path}", self.url()))
+            .header("Cookie", &self.cookie)
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_to_string()
+            .unwrap()
     }
 
     pub fn claim(&mut self) {

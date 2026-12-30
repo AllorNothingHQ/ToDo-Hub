@@ -622,7 +622,7 @@ pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failu
         .map_or(0, |desktop| desktop.notes.status().revision);
     Ok(Json(Version {
         version: store.remote_version()? + noted,
-        calendars: store.calendar_rev()?,
+        calendars: format!("{}/{}", store.calendar_rev()?, app.google_revision()),
         sync: status.and_then(|status| status.line(&zone)),
     }))
 }
