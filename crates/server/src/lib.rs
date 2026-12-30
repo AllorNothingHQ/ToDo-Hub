@@ -34,7 +34,8 @@ const DEFAULT_USERNAME: &str = "admin";
 const HEALTHCHECK_LIMIT: Duration = Duration::from_secs(3);
 /// Password hashes computed at the same time; each takes 19 MB.
 const HASHES_AT_ONCE: usize = 2;
-const DATABASE: &str = "todo-hub.db";
+/// The database file in the data folder.
+pub const DATABASE: &str = "todo-hub.db";
 
 /// The settings that come from the environment.
 #[derive(Default)]
