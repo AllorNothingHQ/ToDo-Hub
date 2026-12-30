@@ -1,0 +1,38 @@
+use anyhow::{Context, bail};
+use tokio::net::TcpListener;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let address = todo_hub_server::address_from_env()?;
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("healthcheck") => return todo_hub_server::healthcheck(address).await,
+        Some(other) => bail!("unknown command {other:?}; the only command is healthcheck"),
+    }
+
+    tracing_subscriber::fmt().init();
+    let listener = TcpListener::bind(address)
+        .await
+        .with_context(|| format!("cannot listen on {address}"))?;
+    tracing::info!(%address, version = env!("CARGO_PKG_VERSION"), "ToDo-Hub is running");
+    axum::serve(listener, todo_hub_server::router())
+        .with_graceful_shutdown(stop_signal())
+        .await?;
+    Ok(())
+}
+
+/// Waits for Ctrl+C, or for the stop signal Docker sends.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

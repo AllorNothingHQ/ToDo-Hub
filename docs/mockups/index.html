@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToDo-Hub mockups</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Mockup only: every name, note and appointment is invented. -->
+<div class="shell">
+<aside class="side">
+  <a class="brand" href="#today"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" rx="4" fill="var(--accent)"/><path d="M5 9.2l2.8 2.8L13 6.5" fill="none" stroke="var(--accent-text)" stroke-width="2"/></svg>ToDo-Hub</a>
+  <nav aria-label="Sections">
+    <a href="#today">Today <span>5</span></a>
+    <a href="#upcoming">Upcoming</a>
+    <a href="#calendar">Calendar</a>
+    <a href="#lists">Lists</a>
+    <a href="#vault">Vault <span>48</span></a>
+    <a href="#review">Review <span>2</span></a>
+    <a href="#accounts">Accounts</a>
+    <a href="#settings">Settings</a>
+    <a href="#widget">Windows widget</a>
+  </nav>
+  <h3>Lists</h3>
+  <nav aria-label="Lists">
+    <a href="#lists">Home <span>6</span></a>
+    <a href="#lists">Errands <span>3</span></a>
+    <a href="#lists">Garden <span>4</span></a>
+  </nav>
+  <h3>Mockup</h3>
+  <nav aria-label="Mockup"><a href="#" id="theme">Switch light and dark</a></nav>
+</aside>
+<main>
+
+<section id="today">
+  <div class="top"><h1>Today</h1><span class="muted">Tuesday 5 January</span></div>
+  <form class="quick"><input aria-label="New to-do" placeholder="Add a to-do, for example: buy milk Monday 9:00 #errands"><button>Add</button></form>
+  <h2 class="late">Overdue <span>1</span></h2>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Renew library card"></label><div class="body"><span class="title">Renew library card</span><div class="meta"><span class="late">Overdue, Sunday</span><span>Errands</span></div></div></li>
+  </ul>
+  <h2>Appointments <span>2</span></h2>
+  <ul class="panel">
+    <li class="row"><span class="time">10:30</span><span class="bar c1"></span><div class="body"><span class="title">Dentist</span><div class="meta"><span>10:30 to 11:15</span><span>Personal, Google</span></div></div></li>
+    <li class="row"><span class="time">18:00</span><span class="bar c2"></span><div class="body"><span class="title">Dinner with Sam</span><div class="meta"><span>18:00 to 20:00</span><span>Family, Apple</span></div></div></li>
+  </ul>
+  <h2>To do <span>4</span></h2>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Call the plumber"></label><div class="body"><span class="title">Call the plumber about the kitchen tap</span><div class="meta"><span>Today 14:00</span><span>Home</span><span class="tag">phone</span><span>High</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Order seed trays"></label><div class="body"><span class="title">Order seed trays</span><div class="meta"><span>Today</span><span>Garden</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Choose shelf brackets"></label><div class="body"><span class="title">Choose the shelf brackets</span><div class="meta"><span>Today</span><span>Vault: Workshop shelves</span></div><div class="note">Note 3 January: the 20 cm ones hold 35 kg</div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" checked aria-label="Send the photos"></label><div class="body"><span class="title">Send the holiday photos</span><div class="meta"><span>Today</span><span>Vault: Winter trip</span><span class="badge wait">Waiting for PC</span></div></div></li>
+  </ul>
+</section>
+
+<section id="upcoming" hidden>
+  <div class="top"><h1>Upcoming</h1><button class="push">Add to-do</button></div>
+  <h2>Tomorrow <span>Wednesday 6 January</span></h2>
+  <ul class="panel">
+    <li class="row"><span class="time">09:00</span><span class="bar c3"></span><div class="body"><span class="title">Team planning</span><div class="meta"><span>09:00 to 10:00</span><span>Work, Google</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Water the plants"></label><div class="body"><span class="title">Water the plants</span><div class="meta"><span>Every 3 days</span><span>Home</span></div></div></li>
+  </ul>
+  <h2>Thursday <span>7 January</span></h2>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Pick up parcel"></label><div class="body"><span class="title">Pick up the parcel before 17:00</span><div class="meta"><span>Errands</span></div></div></li>
+  </ul>
+  <h2>Friday <span>8 January</span></h2>
+  <ul class="panel">
+    <li class="row"><span class="time">07:45</span><span class="bar c4"></span><div class="body"><span class="title">Train to Riverton</span><div class="meta"><span>07:45 to 10:10</span><span>Found in email</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Pack the charger"></label><div class="body"><span class="title">Pack the charger</span><div class="meta"><span>Vault: Winter trip</span></div></div></li>
+  </ul>
+</section>
+
+<section id="calendar" hidden>
+  <div class="top"><h1>January 2027</h1>
+    <div class="buttons"><button class="quiet" aria-label="Earlier">&lsaquo;</button><button class="quiet">Today</button><button class="quiet" aria-label="Later">&rsaquo;</button></div>
+    <div class="switch push" role="group" aria-label="View"><button data-view="month" aria-pressed="true">Month</button><button data-view="week" aria-pressed="false">Week</button><button data-view="agenda" aria-pressed="false">Agenda</button></div>
+  </div>
+  <div class="filters hint"><span><i class="dot c1"></i> Personal</span><span><i class="dot c2"></i> Family</span><span><i class="dot c3"></i> Work</span><span><i class="dot c4"></i> Found in email</span><span>Square: due date</span></div>
+  <div data-pane="month">
+    <table class="month"><thead><tr><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead><tbody id="days"></tbody></table>
+    <div class="phone"><h2>Tuesday 5 January</h2><ul class="panel">
+      <li class="row"><span class="time">10:30</span><span class="bar c1"></span><div class="body">Dentist<div class="meta">Personal, Google</div></div></li>
+      <li class="row"><label class="tick"><input type="checkbox" aria-label="Call the plumber"></label><div class="body"><span class="title">Call the plumber about the kitchen tap</span><div class="meta">Home</div></div></li></ul></div>
+  </div>
+  <div data-pane="week" hidden><div class="week" id="week"></div></div>
+  <div data-pane="agenda" hidden>
+    <h2>Today <span>Tuesday 5 January</span></h2>
+    <ul class="panel">
+      <li class="row"><span class="time">10:30</span><span class="bar c1"></span><div class="body">Dentist<div class="meta">Personal, Google</div></div></li>
+      <li class="row"><span class="time">14:00</span><label class="tick"><input type="checkbox" aria-label="Call the plumber"></label><div class="body"><span class="title">Call the plumber about the kitchen tap</span><div class="meta">Home</div></div></li>
+      <li class="row"><span class="time">18:00</span><span class="bar c2"></span><div class="body">Dinner with Sam<div class="meta">Family, Apple</div></div></li></ul>
+    <h2>Tomorrow <span>Wednesday 6 January</span></h2>
+    <ul class="panel"><li class="row"><span class="time">09:00</span><span class="bar c3"></span><div class="body">Team planning<div class="meta">Work, Google</div></div></li></ul>
+  </div>
+</section>
+
+<section id="lists" hidden>
+  <div class="top"><h1>Home</h1><div class="buttons push"><button class="quiet">New list</button><button>Add to-do</button></div></div>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Call the plumber"></label><div class="body"><span class="title">Call the plumber about the kitchen tap</span><div class="meta"><span>Today 14:00</span><span class="tag">phone</span><span>High</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Water the plants"></label><div class="body"><span class="title">Water the plants</span><div class="meta"><span>Tomorrow</span><span>Every 3 days</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Replace the hall light"></label><div class="body"><span class="title">Replace the hall light</span><div class="meta"><span>14 January</span></div></div></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Sort the cable box"></label><div class="body"><span class="title">Sort the cable box</span><div class="meta"><span>No date</span></div></div></li>
+  </ul>
+</section>
+
+<section id="vault" hidden>
+  <div class="top"><h1>Vault</h1><span class="muted">48 open tasks in 9 notes. PC last seen 1 minute ago.</span></div>
+  <div class="filters"><input type="search" aria-label="Search vault tasks" placeholder="Search tasks"><select aria-label="Section"><option>All sections</option><option>Home projects</option><option>Travel</option></select><select aria-label="Date"><option>With or without a date</option><option>With a date</option><option>No date</option></select></div>
+  <h2>Workshop shelves <span>Home projects, Next steps</span></h2>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Choose brackets"></label><div class="body"><span class="title">Choose the shelf brackets</span><div class="meta"><span>Today</span></div><div class="note">Note 3 January: the 20 cm ones hold 35 kg</div></div><button class="quiet">Add note</button></li>
+    <li class="row"><label class="tick"><input type="checkbox" aria-label="Measure the wall"></label><div class="body"><span class="title">Measure the wall between the window and the door</span><div class="meta"><a href="#vault">Set date</a></div></div><button class="quiet">Add note</button></li>
+  </ul>
+  <h2>Winter trip <span>Travel, Next steps</span></h2>
+  <ul class="panel">
+    <li class="row"><label class="tick"><input type="checkbox" checked aria-label="Send photos"></label><div class="body"><span class="title">Send the holiday photos</span><div class="meta"><span>Today</span><span class="badge wait">Waiting for PC</span></div></div><button class="quiet">Add note</button></li>
+    <li class="row"><label class="tick"><input type="checkbox" disabled aria-label="Book the cabin"></label><div class="body"><span class="title">Book the cabin</span><div class="meta"><span class="badge bad">Changed in the vault</span><span>This line is no longer in the note, so nothing was written.</span><a href="#vault">Remove from ToDo-Hub</a></div></div></li>
+  </ul>
+</section>
+
+<section id="review" hidden>
+  <div class="top"><h1>Review</h1><span class="muted">Possible appointments from your email. Nothing is added until you choose.</span></div>
+  <ul class="panel">
+    <li class="row"><div class="body"><span class="title">Car service</span><div class="meta"><span>Thursday 14 January, 08:30</span><span>From Northside Garage</span></div><div class="note">"we look forward to seeing you on the 14th at half past eight"</div></div><div class="buttons"><button>Add</button><button class="quiet">Edit</button><button class="quiet">Ignore</button></div></li>
+    <li class="row"><div class="body"><span class="title">Parent evening</span><div class="meta"><span>Wednesday 20 January, time not found</span><span>From Hillcrest School</span></div></div><div class="buttons"><button>Add</button><button class="quiet">Edit</button><button class="quiet">Ignore</button></div></li>
+  </ul>
+  <h2>Added automatically <span>last 7 days</span></h2>
+  <ul class="panel"><li class="row"><span class="bar c4"></span><div class="body"><span class="title">Train to Riverton</span><div class="meta"><span>Friday 8 January, 07:45</span><span>Booking from Riverton Rail</span></div></div><button class="quiet">Remove</button></li></ul>
+</section>
+
+<section id="accounts" hidden>
+  <div class="top"><h1>Accounts</h1><div class="buttons push"><button>Connect Google</button><button>Connect Apple</button></div></div>
+  <p class="muted">ToDo-Hub only reads your calendars and email. It never changes, sends or deletes anything there.</p>
+  <div class="panel">
+    <div class="account"><div class="body"><b>alex@example.com</b><div class="meta"><span>Google</span><span><i class="dot c1"></i> Personal</span><span><i class="dot c3"></i> Work</span><span>Email on</span><span>Checked 4 minutes ago</span></div></div><button class="quiet">Manage</button></div>
+    <div class="account"><div class="body"><b>alex.second@example.com</b><div class="meta"><span>Google</span><span class="badge bad">Sign in again</span><span>Google ended the access. Your appointments are kept.</span></div></div><button>Sign in</button></div>
+    <div class="account"><div class="body"><b>alex@example.net</b><div class="meta"><span>Apple</span><span><i class="dot c2"></i> Family</span><span>Email off</span><span>Checked 4 minutes ago</span></div></div><button class="quiet">Manage</button></div>
+  </div>
+</section>
+
+<section id="settings" hidden>
+  <div class="top"><h1>Settings</h1></div>
+  <h2>Vault</h2>
+  <div class="panel">
+    <div class="setting"><div><b>Vault folder</b><div class="meta">Read by the Windows app on this PC</div></div><button class="quiet">Choose folder</button></div>
+    <div class="setting"><div><b>Allow changes to notes</b><div class="meta">Off: ToDo-Hub only reads. On: it may tick a task or add a line under it.</div></div><label class="tick"><input type="checkbox" aria-label="Allow changes to notes"></label></div>
+  </div>
+  <h2>Sync</h2>
+  <div class="panel">
+    <div class="setting"><div><b>Server</b><div class="meta">Connected, last synced 20 seconds ago</div></div><button class="quiet">Change</button></div>
+    <div class="setting"><div><b>Study PC</b><div class="meta">Linked 5 January</div></div><button class="quiet">Unlink</button></div>
+  </div>
+  <h2>Windows widget</h2>
+  <div class="panel">
+    <div class="setting"><div><b>Show the widget</b></div><label class="tick"><input type="checkbox" checked aria-label="Show the widget"></label></div>
+    <div class="setting"><div><b>Keep it above other windows</b></div><label class="tick"><input type="checkbox" aria-label="Keep it above other windows"></label></div>
+  </div>
+</section>
+
+<section id="widget" hidden>
+  <div class="top"><h1>Windows widget</h1><span class="muted">A small panel on the Windows desktop</span></div>
+  <div class="desktop">
+    <div class="widget">
+      <header>Next 3 days <a href="#today">Open</a></header>
+      <h2 class="late">Overdue</h2>
+      <div class="row"><label class="tick"><input type="checkbox" aria-label="Renew library card"></label><div class="body"><span class="title">Renew library card</span></div></div>
+      <h2>Today</h2>
+      <div class="row"><span class="time">10:30</span><span class="bar c1"></span><div class="body">Dentist</div></div>
+      <div class="row"><label class="tick"><input type="checkbox" aria-label="Call the plumber"></label><div class="body"><span class="title">Call the plumber about the kitchen tap</span></div></div>
+      <div class="row"><span class="time">18:00</span><span class="bar c2"></span><div class="body">Dinner with Sam</div></div>
+      <h2>Tomorrow</h2>
+      <div class="row"><span class="time">09:00</span><span class="bar c3"></span><div class="body">Team planning</div></div>
+      <h2>Thursday</h2>
+      <div class="row"><label class="tick"><input type="checkbox" aria-label="Pick up parcel"></label><div class="body"><span class="title">Pick up the parcel before 17:00</span></div></div>
+      <form class="quick"><input aria-label="New to-do" placeholder="Add a to-do"><button>Add</button></form>
+      <footer>Synced just now</footer>
+    </div>
+    <div class="widget">
+      <header>Next 3 days <a href="#today">Open</a></header>
+      <h2>Today</h2><div class="none">Nothing due</div>
+      <h2>Tomorrow</h2><div class="none">Nothing due</div>
+      <h2>Thursday</h2>
+      <div class="row"><label class="tick"><input type="checkbox" aria-label="Pick up parcel"></label><div class="body"><span class="title">Pick up the parcel before 17:00</span></div></div>
+      <form class="quick"><input aria-label="New to-do" placeholder="Add a to-do"><button>Add</button></form>
+      <footer>Server not reachable. Changes are kept and sent later.</footer>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+<script src="mockup.js"></script>
+</body>
+</html>

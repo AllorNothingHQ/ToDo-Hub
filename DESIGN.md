@@ -1,0 +1,90 @@
+# ToDo-Hub design rules
+
+Read this before you change a screen. If a change needs something this file does not cover, add the rule here first, then build it.
+
+Status: draft. The mockups in `docs/mockups/index.html` follow these rules and wait for approval.
+
+## Reference
+
+**Todoist** for how the task list works: plain rows, one line to add a task, dates as short words. **List-Hub** for how it looks, so the Hub apps belong together: gray sidebar, white panels, hairlines, one blue.
+
+What we do differently from Todoist:
+
+- The accent is the Hub blue, not red. Red only means overdue or an error.
+- Tasks from notes, appointments and own to-dos share one list. The source is always written in words.
+
+## Colors
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | `#ffffff` | `#1c1c1e` | Page |
+| `--side` | `#f4f5f7` | `#242426` | Sidebar, input fill |
+| `--card` | `#ffffff` | `#242426` | Panels |
+| `--hover` | `#f4f5f7` | `#2c2c2f` | Row hover, gray pills |
+| `--line` | `#e5e7eb` | `#38383c` | Lines between rows, panel edges |
+| `--control` | `#7f8691` | `#7d7d84` | Lines around inputs and tick boxes |
+| `--text` | `#1f2328` | `#ececee` | Text |
+| `--muted` | `#5f6672` | `#a3a3a9` | Dates, sources, labels |
+| `--accent` | `#0a6db5` | `#4db2ff` | Links, main button, today |
+| `--accent-text` | `#ffffff` | `#1c1c1e` | Text on `--accent` |
+| `--accent-soft` / text | `#e8f2fb` / `#0a6db5` | `#13324a` / `#8fd0ff` | Current section, today's column |
+| `--danger` / soft / text | `#c62828` / `#fde8e8` / `#a51c1c` | `#ff6b6b` / `#3a1c1c` / `#ff8a80` | Overdue, errors, delete |
+| `--warn-soft` / text | `#fff4d6` / `#7a4f00` | `#3a2f12` / `#ffc94d` | Waiting for PC, needs a look |
+
+### Calendar colors
+
+Each linked calendar gets one of six: `--cal-1` blue, `--cal-2` green, `--cal-3` violet, `--cal-4` orange, `--cal-5` teal, `--cal-6` pink. They appear only as a 3px bar beside an appointment and as a dot in the calendar list. Text never takes these colors, and the calendar's name is always available in words.
+
+## Fonts
+
+- `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`
+- Body 14px, line height 1.45. Page title 20px 600. Group title 13px 600. Meta 12.5px `--muted`.
+- Times and day numbers use `font-variant-numeric: tabular-nums`.
+
+## Spacing and shape
+
+- Base unit 4px. Page padding 24px, 12px on a phone. Sidebar 220px.
+- Corners: 8px panels, buttons and inputs; 4px tick boxes, badges and calendar items; 999px tags.
+- Panels have a 1px `--line` edge and no shadow. Only the Windows widget has a shadow, because it floats on the desktop.
+
+## Task row
+
+Tick box, title, then one meta line: date, source, tags. Order is fixed.
+
+- Tick box: 18px square, at least 32px of clickable space, 44px on a phone.
+- Priority is a word at the end of the meta line ("High"), never color alone.
+- Overdue dates are red and say "Overdue".
+- Done tasks turn gray with a line through the title and stay until the page is left.
+- Vault tasks show the note's name. A tick that has not reached the PC shows "Waiting for PC".
+- Appointments have a time in place of the tick box, because they cannot be ticked.
+
+## Calendar
+
+- Month cells show up to three items, then "2 more". Today has a filled blue number.
+- Tasks have a small square outline, appointments a color bar.
+- On a phone the month shows dots, and the chosen day is listed below.
+
+## Windows widget
+
+340px wide, same tokens. Overdue first, then today and the next two days. An empty day says "Nothing due". Shows when it last synced, and says so when the server cannot be reached.
+
+## Words
+
+- Sentence case, plain verbs: "Add", "Ignore", "Connect". The same action keeps the same name everywhere.
+- Dates near today are words: Today, Tomorrow, Friday. Later dates: 14 January.
+- An error says what happened and what to do next.
+- An empty screen says what will appear there and offers the first step.
+
+## Accessibility
+
+- Text contrast at least 4.5:1, controls 3:1. Everything works with the keyboard and has a visible 2px focus ring.
+- Respect `prefers-reduced-motion`. Animation is limited to a 120ms tick.
+
+## Do not
+
+- Do not load fonts, scripts or images from outside.
+- Do not add a second accent color or gradients.
+- Do not put each task in its own card.
+- Do not use emoji as icons.
+- Do not hard-code colors outside the token block.
+- Do not show text from mail, calendars or notes as HTML.
