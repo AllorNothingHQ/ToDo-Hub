@@ -64,6 +64,15 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 - Tasks have a small square outline, appointments a color bar.
 - On a phone the month shows dots, and the chosen day is listed below.
 
+## Forms and messages
+
+- Fields stand in one column in a panel, each with its label above it. Date and time, and the two repeat fields, sit side by side, stacked on a phone.
+- A message is a box above what it is about: blue for done, red for what went wrong.
+- Something used now and then (add on Upcoming and Lists, new list, rename, done to-dos) is closed until its button or title is opened.
+- A list page starts with all lists as chips, the current one filled, because a phone has no sidebar lists.
+- A button that deletes has red text and asks first.
+- Sign-in and first login are one narrow column without the sidebar.
+
 ## Windows widget
 
 340px wide, same tokens. Overdue first, then today and the next two days. An empty day says "Nothing due". Shows when it last synced, and says so when the server cannot be reached.

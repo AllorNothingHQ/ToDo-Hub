@@ -154,13 +154,15 @@ pub async fn setup_page(
     State(app): State<Arc<App>>,
     Extension(visitor): Extension<Visitor>,
 ) -> Result<Response, Failure> {
-    if !app.ensure_setup_code()? {
+    app.ensure_setup_code()?;
+    // The account's stored name: AUTH_USERNAME may have changed since it was made.
+    let Some(user) = app.store().unclaimed_user(&app.auth_username)? else {
         return Ok(Redirect::to("/login").into_response());
-    }
+    };
     if !visitor.local {
         return Ok((StatusCode::FORBIDDEN, NOT_LOCAL).into_response());
     }
-    Ok(pages::setup(&app.auth_username, None).into_response())
+    Ok(pages::setup(&user.username, None).into_response())
 }
 
 #[derive(Deserialize)]

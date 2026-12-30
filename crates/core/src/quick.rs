@@ -98,6 +98,13 @@ pub fn parse_quick(text: &str, today: Date) -> Quick {
     if quick.due_date.is_none() && (quick.due_time.is_some() || quick.repeat.is_some()) {
         quick.due_date = Some(today);
     }
+    // "every weekday" said on a weekend starts on Monday.
+    if let (Some(repeat), Some(day)) = (quick.repeat, quick.due_date)
+        && repeat.unit == Unit::Weekday
+        && matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday)
+    {
+        quick.due_date = next_weekday("monday", day);
+    }
     quick.repeat = quick
         .repeat
         .map(|r| r.anchored(quick.due_date.unwrap_or(today)));

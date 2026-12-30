@@ -157,3 +157,10 @@ fn due_dates_are_short_words() {
         "Today 14:00"
     );
 }
+
+#[test]
+fn a_weekday_repeat_does_not_start_on_a_weekend() {
+    let saturday = date(2027, 1, 9);
+    let quick = parse_quick("x every weekday", saturday);
+    assert_eq!(quick.due_date, Some(date(2027, 1, 11)));
+}

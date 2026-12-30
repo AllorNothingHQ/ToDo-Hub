@@ -155,3 +155,37 @@ fn a_database_from_a_newer_version_is_refused() {
     drop(db);
     assert!(Store::open(&path).is_err());
 }
+
+#[test]
+fn a_next_task_that_comes_back_has_the_new_values() {
+    let (_folder, store) = open();
+    let id = daily(&store);
+    store.set_done(&id, true, TODAY).unwrap();
+    let next = store.open_tasks().unwrap()[0].id.clone();
+    store.set_done(&id, false, TODAY).unwrap();
+    let mut data = store.task(&id).unwrap().unwrap().data;
+    data.title = "Water the ferns".into();
+    store.update_task(&id, &data).unwrap();
+    store.set_done(&id, true, TODAY).unwrap();
+    let open = store.open_tasks().unwrap();
+    assert_eq!(
+        (open[0].id.as_str(), open[0].data.title.as_str()),
+        (next.as_str(), "Water the ferns")
+    );
+    // Restored is still untouched.
+    store.set_done(&id, false, TODAY).unwrap();
+    assert_eq!(store.open_tasks().unwrap().len(), 1);
+}
+
+#[test]
+fn two_ticks_on_different_days_make_the_same_next_task() {
+    let (_folder, store) = open();
+    let id = daily(&store);
+    store.set_done(&id, true, TODAY).unwrap();
+    let first = store.open_tasks().unwrap()[0].id.clone();
+    store.set_done(&id, false, TODAY).unwrap();
+    store.set_done(&id, true, date(2027, 1, 9)).unwrap();
+    let open = store.open_tasks().unwrap();
+    assert_eq!(open[0].id, first);
+    assert_eq!(open[0].data.due_date, Some(date(2027, 1, 10)));
+}

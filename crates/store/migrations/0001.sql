@@ -56,3 +56,4 @@ CREATE TABLE changes (
     device TEXT NOT NULL
 );
 CREATE INDEX changes_field ON changes (entity_id, field, seq);
+CREATE INDEX changes_at ON changes (at);

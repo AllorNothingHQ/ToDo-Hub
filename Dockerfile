@@ -32,5 +32,5 @@ COPY --chmod=755 deploy/todo-hub.sh /usr/local/bin/todo-hub
 ENV TODOHUB_ADDR=0.0.0.0:20190 TODOHUB_DATA_DIR=/data AUTH_USERNAME=admin PUID=99 PGID=100
 VOLUME /data
 EXPOSE 20190
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["todo-hub", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/usr/local/lib/todo-hub/todo-hub", "healthcheck"]
 ENTRYPOINT ["todo-hub"]

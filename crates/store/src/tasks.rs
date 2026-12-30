@@ -224,14 +224,15 @@ impl Store {
         write(&tx, &self.device, "tasks", id, &[("done_at", done_at)])?;
 
         if !done {
-            // Untouched: every change besides removing and restoring it happened at creation.
+            // Untouched: nothing changed since it was made or last brought back.
             let untouched: Vec<String> = tx
                 .prepare(
                     "SELECT id FROM tasks AS t
                      WHERE spawned_from = ?1 AND deleted_at IS NULL AND done_at IS NULL
-                       AND NOT EXISTS (SELECT 1 FROM changes AS c
-                                       WHERE c.entity_id = t.id AND c.field <> 'deleted_at'
-                                         AND c.at > (SELECT MIN(at) FROM changes WHERE entity_id = t.id))",
+                       AND NOT EXISTS (
+                           SELECT 1 FROM changes AS c WHERE c.entity_id = t.id AND c.at >
+                               (SELECT MAX(at) FROM changes
+                                WHERE entity_id = t.id AND field IN ('created_at', 'deleted_at')))",
                 )?
                 .query_map([id], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
@@ -240,31 +241,28 @@ impl Store {
                 write(&tx, &self.device, "tasks", &next, &gone)?;
             }
         } else if let (Some(repeat), Some(due)) = (task.data.repeat, task.data.due_date) {
-            let next_due = repeat.next(due, today);
-            // The same tick on two devices must give the same next task.
-            let next_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}/{next_due}").as_bytes())
-                .to_string();
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1)",
-                params![next_id],
-                |row| row.get(0),
-            )?;
-            if exists {
-                write(
-                    &tx,
-                    &self.device,
-                    "tasks",
-                    &next_id,
-                    &[("deleted_at", Value::Null)],
-                )?;
-            } else {
+            // From the ticked task alone, so two devices make the same next one.
+            let next_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes()).to_string();
+            let deleted: Option<bool> = tx
+                .query_row(
+                    "SELECT deleted_at IS NOT NULL FROM tasks WHERE id = ?1",
+                    params![next_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            // A live one is left as it is.
+            if deleted != Some(false) {
                 let data = TaskData {
-                    due_date: Some(next_due),
+                    due_date: Some(repeat.next(due, today)),
                     ..task.data
                 };
                 let mut all = fields(&data).to_vec();
-                all.push(("spawned_from", Value::Text(id.to_owned())));
-                all.push(("created_at", Value::Integer(now_ms())));
+                if deleted.is_some() {
+                    all.push(("deleted_at", Value::Null));
+                } else {
+                    all.push(("spawned_from", Value::Text(id.to_owned())));
+                    all.push(("created_at", Value::Integer(now_ms())));
+                }
                 write(&tx, &self.device, "tasks", &next_id, &all)?;
             }
         }
