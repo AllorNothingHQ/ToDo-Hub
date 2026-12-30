@@ -140,7 +140,7 @@ fn sessions_expire_and_a_reset_ends_them() {
     assert!(store.session_user("old").unwrap().is_none());
     store.end_other_sessions(&user.id, "a").unwrap();
     assert!(store.session_user("b").unwrap().is_none());
-    store.reset_password("sample").unwrap();
+    store.unclaim("sample").unwrap();
     assert!(store.session_user("a").unwrap().is_none());
     assert!(store.unclaimed_user("sample").unwrap().is_some());
 }

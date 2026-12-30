@@ -141,7 +141,7 @@ pub fn reset_password(config: &Config) -> anyhow::Result<()> {
         config.data_dir.display()
     );
     let store = open_store(&config.data_dir)?;
-    match store.reset_password(&config.auth_username)? {
+    match store.unclaim(&config.auth_username)? {
         Some(name) => println!(
             "Password cleared for {name:?} and all its sessions ended. The server log shows a new setup code."
         ),

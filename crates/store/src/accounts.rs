@@ -76,7 +76,7 @@ impl Store {
     }
 
     /// Clears the first account's password and ends its sessions.
-    pub fn reset_password(&self, preferred: &str) -> Result<Option<String>> {
+    pub fn unclaim(&self, preferred: &str) -> Result<Option<String>> {
         let Some(user) = self.first_user(preferred)? else {
             return Ok(None);
         };
