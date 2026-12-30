@@ -349,7 +349,7 @@ fn google_guide() -> Html {
         p.muted {
             "Google needs your own free app registration. Do this once; the same one works for all your Google accounts."
         }
-        ol.steps {
+        ol.guide {
             li { "Open " a href="https://console.cloud.google.com/" rel="noreferrer noopener" { "console.cloud.google.com" } " and make a project, for example ToDo-Hub." }
             li { "Under APIs & Services, enable the Google Calendar API." }
             li { "Open Google Auth Platform. Under Branding, give the app a name and your email address. Under Audience, choose External." }
