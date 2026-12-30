@@ -123,16 +123,26 @@ async fn slowly<T: Send + 'static>(
     app: &App,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> anyhow::Result<T> {
-    let _turn = app.hashing.acquire().await?;
-    Ok(tokio::task::spawn_blocking(work).await?)
+    let turn = app.hashing.clone().acquire_owned().await?;
+    // The turn goes with the work: a visitor who hangs up does not stop a running hash.
+    let job = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    });
+    Ok(job.await?)
 }
 
 /// A new session for `user`, as the answer that sets its cookie.
-fn start_session(app: &App, user: &User, https: bool) -> anyhow::Result<Response> {
+fn start_session(app: &App, user: &User, hash: &str, https: bool) -> anyhow::Result<Response> {
     let token = new_token("");
     let expires = jiff::Timestamp::now().as_millisecond() + SESSION_MAX_AGE.as_millis() as i64;
-    app.store()
-        .add_session(&hash_token(&token), &user.id, expires)?;
+    let started = app
+        .store()
+        .add_session(&hash_token(&token), &user.id, hash, expires)?;
+    if !started {
+        // The password changed while it was being checked.
+        return Ok(Redirect::to("/login").into_response());
+    }
     let cookie = session_cookie(COOKIE, &token, https, SESSION_MAX_AGE);
     Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response())
 }
@@ -225,7 +235,7 @@ pub async fn claim(
     reserved.commit();
     app.limiter.success(&key);
     tracing::info!(user = ?user.username, %client, "first login done");
-    Ok(start_session(&app, &user, visitor.https)?)
+    Ok(start_session(&app, &user, &hash, visitor.https)?)
 }
 
 pub async fn login_page(State(app): State<Arc<App>>) -> Result<Response, Failure> {
@@ -290,12 +300,15 @@ pub async fn sign_in(
         tracing::warn!(user = ?name, %client, "sign-in failed: wrong name or password");
         return refuse(StatusCode::UNAUTHORIZED, "Wrong username or password.");
     };
-    if let Some(hash) = new_hash {
-        app.store().set_password(&user.id, &hash)?;
+    let mut current = user.password_hash.clone();
+    if let Some(hash) = new_hash
+        && app.store().replace_password(&user.id, &current, &hash)?
+    {
+        current = hash;
     }
     app.limiter.success(&key);
     tracing::info!(user = ?user.username, %client, "signed in");
-    Ok(start_session(&app, &user, visitor.https)?)
+    Ok(start_session(&app, &user, &current, visitor.https)?)
 }
 
 pub async fn sign_out(
@@ -359,4 +372,27 @@ pub async fn change_password(
     app.limiter.success(&key);
     tracing::info!(user = ?user.username, %client, "password changed");
     Ok(Redirect::to("/settings?saved=password").into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, HASHES_AT_ONCE};
+
+    #[tokio::test]
+    async fn a_hash_keeps_its_turn_when_the_request_is_dropped() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config {
+            data_dir: folder.path().into(),
+            auth_username: "sample".into(),
+            ..Config::default()
+        };
+        let app = App::open(config, |_| {}).unwrap();
+        let (finish, wait) = std::sync::mpsc::channel::<()>();
+        let work = slowly(&app, move || wait.recv());
+        let dropped = tokio::time::timeout(std::time::Duration::from_millis(100), work).await;
+        assert!(dropped.is_err());
+        assert_eq!(app.hashing.available_permits(), HASHES_AT_ONCE - 1);
+        finish.send(()).unwrap();
+    }
 }

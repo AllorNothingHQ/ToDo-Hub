@@ -76,7 +76,7 @@ pub struct App {
     proxies: Proxies,
     cors_origins: Vec<String>,
     auth_username: String,
-    hashing: Semaphore,
+    hashing: Arc<Semaphore>,
 }
 
 impl App {
@@ -105,7 +105,7 @@ impl App {
             proxies,
             cors_origins,
             auth_username: config.auth_username,
-            hashing: Semaphore::new(HASHES_AT_ONCE),
+            hashing: Arc::new(Semaphore::new(HASHES_AT_ONCE)),
         });
         app.ensure_setup_code()?;
         Ok(app)

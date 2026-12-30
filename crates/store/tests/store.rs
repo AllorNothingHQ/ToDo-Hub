@@ -133,9 +133,9 @@ fn sessions_expire_and_a_reset_ends_them() {
     store.ensure_first_user("sample").unwrap();
     let user = store.unclaimed_user("sample").unwrap().unwrap();
     store.claim(&user.id, "hash").unwrap();
-    store.add_session("a", &user.id, i64::MAX).unwrap();
-    store.add_session("b", &user.id, i64::MAX).unwrap();
-    store.add_session("old", &user.id, 1).unwrap();
+    store.add_session("a", &user.id, "hash", i64::MAX).unwrap();
+    store.add_session("b", &user.id, "hash", i64::MAX).unwrap();
+    store.add_session("old", &user.id, "hash", 1).unwrap();
     assert!(store.session_user("a").unwrap().is_some());
     assert!(store.session_user("old").unwrap().is_none());
     store.end_other_sessions(&user.id, "a").unwrap();
@@ -188,4 +188,21 @@ fn two_ticks_on_different_days_make_the_same_next_task() {
     let open = store.open_tasks().unwrap();
     assert_eq!(open[0].id, first);
     assert_eq!(open[0].data.due_date, Some(date(2027, 1, 10)));
+}
+
+#[test]
+fn a_session_starts_only_for_the_password_that_was_checked() {
+    let (_folder, store) = open();
+    store.ensure_first_user("sample").unwrap();
+    let user = store.unclaimed_user("sample").unwrap().unwrap();
+    store.claim(&user.id, "old").unwrap();
+    store.set_password(&user.id, "new").unwrap();
+    assert!(
+        !store
+            .add_session("late", &user.id, "old", i64::MAX)
+            .unwrap()
+    );
+    assert!(store.session_user("late").unwrap().is_none());
+    assert!(!store.replace_password(&user.id, "old", "stale").unwrap());
+    assert!(store.add_session("now", &user.id, "new", i64::MAX).unwrap());
 }

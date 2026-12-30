@@ -90,14 +90,31 @@ impl Store {
         Ok(Some(user.username))
     }
 
-    pub fn add_session(&self, token_hash: &str, user_id: &str, expires_at: i64) -> Result<()> {
+    /// Saves a new password unless it changed since `old` was read.
+    pub fn replace_password(&self, id: &str, old: &str, new: &str) -> Result<bool> {
+        let changed = self.db.execute(
+            "UPDATE users SET password_hash = ?3 WHERE id = ?1 AND password_hash = ?2",
+            [id, old, new],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// `false`: the password is no longer the one that was checked, so there is no session.
+    pub fn add_session(
+        &self,
+        token_hash: &str,
+        user_id: &str,
+        password_hash: &str,
+        expires_at: i64,
+    ) -> Result<bool> {
         self.db
             .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now_ms()])?;
-        self.db.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-            params![token_hash, user_id, expires_at],
+        let added = self.db.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at)
+             SELECT ?1, id, ?4 FROM users WHERE id = ?2 AND password_hash = ?3",
+            params![token_hash, user_id, password_hash, expires_at],
         )?;
-        Ok(())
+        Ok(added == 1)
     }
 
     /// The account signed in with this session, if it still runs.
