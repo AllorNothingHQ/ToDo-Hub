@@ -8,13 +8,13 @@ The database already records every changed field in the `changes` table. Sync se
 
 | Part | Meaning |
 |---|---|
-| `entity`, `id` | The kind of item (`lists`, `tasks`) and its permanent ID |
+| `entity`, `id` | The kind of item (`lists`, `tasks`, and for the vault `vaults`, `vault_tasks`, `vault_requests`) and its permanent ID |
 | `field`, `value` | One field and its new value, as JSON |
 | `at` | Time of the change, milliseconds since 1970 |
 | `device` | The installation that made it |
 | `derived` | The program made the value itself (the next task of a repeat), not a person |
 
-Both sides keep every record they receive, also the ones that lose. That is the item's history. A record with a kind or field this version does not know is stored and passed on, but not shown. A later kind of item (a vault task, a tick that waits for the PC) needs new names only, not a new protocol.
+Both sides keep every record they receive, also the ones that lose. That is the item's history. A record with a kind or field this version does not know is stored and passed on, but not shown. A later kind of item needs new names only, not a new protocol. An older server passes vault records on without showing them, and shows them after its update. What the vault kinds hold: [vault.md](vault.md).
 
 ## Which value wins
 

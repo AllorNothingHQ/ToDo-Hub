@@ -4,6 +4,7 @@
 mod accounts;
 mod sync;
 mod tasks;
+mod vault;
 
 use std::path::Path;
 use std::time::Duration;
@@ -15,11 +16,16 @@ use uuid::Uuid;
 pub use accounts::{Device, User};
 pub use sync::{PROTOCOL, Record, SyncAnswer, SyncRequest};
 pub use tasks::{List, Task, TaskData};
+pub use vault::{
+    Answer, Ask, Asked, LineState, Request, Seen, VaultInfo, VaultMeta, VaultTask, vault_task_id,
+};
 
 /// The migrations in order. Never change one that was released: add the next.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
+    include_str!("../migrations/0003.sql"),
+    include_str!("../migrations/0004.sql"),
 ];
 
 #[derive(Debug)]
@@ -89,6 +95,10 @@ impl Store {
         for (number, sql) in MIGRATIONS.iter().enumerate().skip(done) {
             tx.execute_batch(sql)?;
             tx.pragma_update(None, "user_version", number as i64 + 1)?;
+        }
+        // A server that was updated may hold vault records from before it knew them.
+        if done < 4 {
+            sync::settle_stored(&tx)?;
         }
         tx.execute(
             "INSERT OR IGNORE INTO settings (name, value) VALUES ('device_id', ?1)",

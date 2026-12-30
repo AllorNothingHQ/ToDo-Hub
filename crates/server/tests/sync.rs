@@ -214,6 +214,26 @@ impl Link for FakeLink {
     }
 }
 
+struct NoNotes;
+
+impl todo_hub_server::Notes for NoNotes {
+    fn status(&self) -> todo_hub_server::NotesStatus {
+        Default::default()
+    }
+
+    fn choose_folder(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn save(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn forget(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 const KEY: &str = "window key of this run";
 const HERE: &str = "127.0.0.1:50000";
 
@@ -226,6 +246,7 @@ fn window(site: &Site) -> Visitor<'_> {
 
 fn app_site() -> Site {
     Site::open(Some(Desktop {
+        notes: Arc::new(NoNotes),
         key: KEY.to_owned(),
         link: Arc::new(FakeLink::default()),
     }))

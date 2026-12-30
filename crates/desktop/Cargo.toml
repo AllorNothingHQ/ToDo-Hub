@@ -21,6 +21,7 @@ test = false
 aon-signin = { path = "../aon-signin" }
 axum = "0.8"
 tauri = { version = "2.13", features = ["tray-icon"] }
+tauri-plugin-dialog = "2.7"
 tauri-plugin-single-instance = "2.5"
 todo-hub-server = { path = "../server" }
 todo-hub-sync = { path = "../sync" }

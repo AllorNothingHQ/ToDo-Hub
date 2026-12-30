@@ -81,6 +81,15 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 - A page reloads by itself when a change arrives from another computer, but never while something is being typed.
 - Earlier values of a to-do are closed under "Earlier values" on its edit page.
 
+## Vault
+
+- The Vault screen groups tasks by note and heading: the note's name, then its folders and heading in muted text. Search and two filters (section, with or without a date) stand above.
+- A vault row is a task row. "Set date" opens what ToDo-Hub keeps about it; "Add note" opens one field under it. Notes added through ToDo-Hub show under the task; other lines of the note never do.
+- "Starred" is a word in the meta line. A vault task reaches Today and Upcoming only with a date or a star; starred without a date counts as today.
+- "Waiting for PC" (warn) until the PC has written. "Changed in the vault" or "Not written" (danger), with a sentence that says why and a button to clear it. No undo: ToDo-Hub never unticks a note.
+- With writing off, the tick boxes are off and a message at the top says so.
+- Settings in the app has "Vault": the folder with "Choose folder" and "Stop reading", then the writing switch and the folder lists.
+
 ## Windows widget
 
 340px wide, same tokens. Overdue first, then today and the next two days. An empty day says "Nothing due". Shows when it last synced, and says so when the server cannot be reached.

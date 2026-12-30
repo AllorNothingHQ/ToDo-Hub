@@ -2,7 +2,7 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Vault tasks, calendars and email are not built yet.
+**Status: in development. No release yet.** Your own to-dos and the tasks in your Obsidian vault work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Calendars and email are not built yet.
 
 ## The problem it solves
 
@@ -12,7 +12,7 @@ Tasks sit in notes, appointments sit in several calendars, and some appointments
 
 - [x] Your own to-dos: lists, tags, priorities, due dates, repeats and quick entry ("buy milk Monday")
 - [x] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
-- [ ] Unfinished tasks from an Obsidian vault: tick them or add a line under them
+- [x] Unfinished tasks from an Obsidian vault: tick them or add a line under them
 - [ ] Appointments from several Google and Apple calendars, read only
 - [ ] Appointments found in several Google and Apple mailboxes, read only
 - [ ] Month, week and agenda views
@@ -35,6 +35,22 @@ Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder a
 - Sign-in with a password on every page.
 - A Windows app with its own window and a tray icon. It keeps its own database and works fully without a server. Closing the window leaves it in the tray.
 - Sync between the app and your server. Changes to different fields of one to-do both stay. For the same field the later change wins, and the older value stays under "Earlier values". Deleted to-dos stay deleted. How it works: [docs/sync.md](docs/sync.md).
+
+- Unfinished tasks from an Obsidian vault: search and filter them, give them a date, tags, a priority or a star, tick them, or add a note line under them.
+
+## Your Obsidian vault
+
+Only the Windows app reads and changes the vault. In the app, open Settings, choose "Choose folder" under Vault, and pick the folder. ToDo-Hub never looks for one itself.
+
+- It lists open checkboxes (`- [ ]`) from your notes, not those in code blocks or frontmatter. You can limit it to some folders and leave others out. `.obsidian`, `.trash`, `.claude`, `_Templates` and hidden folders are always left out.
+- **Changing notes is off until you switch it on.** Then it can do two things: tick a box (`[ ]` becomes `[x]`), or add one indented line under a task, such as `- Note 2027-01-05: called the shop`. Nothing else, and there is no untick.
+- Before each change the note is read again. If the line is gone or there is now more or less than one like it as before, nothing is written and the task says "Changed in the vault". The old version of the note is kept for 30 days in `vault-backups` in the app's data folder.
+- A server gets only the task's line, its heading and the note's path, not the rest of the note. A tick or note made on the server waits for the PC ("Waiting for PC").
+- Dates, priorities, tags and stars are kept in ToDo-Hub, not in the note. Only dated or starred vault tasks show on Today and Upcoming. A task whose line, heading or note name you change in Obsidian counts as a new task.
+- A note that is only in the cloud (OneDrive), larger than 2 MB or not UTF-8 is not read, and the Vault screen lists it.
+- Use one PC for the vault. If two read the same vault, only one of them carries out changes.
+
+Details: [docs/vault.md](docs/vault.md).
 
 ## Build it
 

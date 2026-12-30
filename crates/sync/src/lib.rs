@@ -2,8 +2,9 @@
 //! it for as long as the app runs. See docs/sync.md.
 
 mod address;
+mod notes;
 #[cfg(windows)]
-mod vault;
+mod token;
 
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -11,11 +12,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use address::server_address;
+pub use notes::{Keeper, Keeping, Picker};
 use serde::{Deserialize, Serialize};
 use todo_hub_server::{DATABASE, Link, LinkStatus};
 use todo_hub_store::{Store, SyncAnswer};
 #[cfg(windows)]
-pub use vault::FileVault;
+pub use token::TokenFile;
 
 /// How often the server is asked for news.
 const EVERY: Duration = Duration::from_secs(3);
@@ -31,7 +33,7 @@ const UNREACHABLE: &str = "Server not reachable";
 const REMOVED: &str = "The server no longer accepts this PC. Connect it again.";
 
 /// Where the device token is kept, protected.
-pub trait Vault: Send + Sync {
+pub trait TokenStore: Send + Sync {
     fn load(&self) -> Result<Option<String>, String>;
     fn save(&self, token: &str) -> Result<(), String>;
     fn clear(&self) -> Result<(), String>;
@@ -50,7 +52,7 @@ struct Paired {
 
 pub struct Client {
     store: Mutex<Store>,
-    vault: Box<dyn Vault>,
+    tokens: Box<dyn TokenStore>,
     status: Mutex<LinkStatus>,
     agent: ureq::Agent,
     /// Held during an exchange, a connect and a disconnect, so that they never overlap.
@@ -76,7 +78,7 @@ fn computer_name() -> String {
 }
 
 impl Client {
-    pub fn open(data_dir: &Path, vault: Box<dyn Vault>) -> Result<Self, String> {
+    pub fn open(data_dir: &Path, tokens: Box<dyn TokenStore>) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
         let store = Store::open(&data_dir.join(DATABASE)).map_err(|error| error.to_string())?;
         let status = LinkStatus {
@@ -101,7 +103,7 @@ impl Client {
             .into();
         Ok(Self {
             store: Mutex::new(store),
-            vault,
+            tokens,
             status: Mutex::new(status),
             agent,
             busy: Mutex::new(()),
@@ -130,7 +132,7 @@ impl Client {
     }
 
     fn exchange(&self, server: &str) -> Result<(), String> {
-        let token = self.vault.load()?.ok_or_else(|| REMOVED.to_owned())?;
+        let token = self.tokens.load()?.ok_or_else(|| REMOVED.to_owned())?;
         for _ in 0..ROUNDS {
             let (request, sent) = lock(&self.store).sync_request().map_err(words)?;
             // The database is free while the request is on its way.
@@ -246,7 +248,7 @@ impl Link for Client {
         {
             let _busy = lock(&self.busy);
             let token = self.pair(&server, code, name)?;
-            self.vault.save(&token)?;
+            self.tokens.save(&token)?;
             let store = lock(&self.store);
             // This server may not have anything yet: send all of it.
             store.reset_sync().map_err(words)?;
@@ -262,7 +264,7 @@ impl Link for Client {
 
     fn disconnect(&self) -> Result<(), String> {
         let _busy = lock(&self.busy);
-        self.vault.clear()?;
+        self.tokens.clear()?;
         let store = lock(&self.store);
         store.set_setting(SERVER, "").map_err(words)?;
         store.reset_sync().map_err(words)?;

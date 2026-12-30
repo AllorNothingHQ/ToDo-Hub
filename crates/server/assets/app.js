@@ -14,7 +14,9 @@ document.addEventListener("change", async (event) => {
       redirect: "manual",
     });
     if (answer.status !== 204) throw new Error(`status ${answer.status}`);
-    form.closest(".row").classList.toggle("done", box.checked);
+    // A vault tick waits for the PC; the page says so.
+    if (form.hasAttribute("data-reload")) location.reload();
+    else form.closest(".row").classList.toggle("done", box.checked);
   } catch {
     box.checked = !box.checked;
     alert("That was not saved. Reload the page and try again.");
@@ -26,6 +28,10 @@ document.addEventListener("change", async (event) => {
 document.addEventListener("submit", (event) => {
   const question = event.target.dataset.confirm;
   if (question && !confirm(question)) event.preventDefault();
+});
+
+document.addEventListener("change", (event) => {
+  if (event.target.matches("form.find select")) event.target.form.submit();
 });
 
 // Reloads when a change arrives from another computer, but never over something being typed.
