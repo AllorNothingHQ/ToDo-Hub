@@ -219,15 +219,6 @@ impl Store {
         Ok(self.db.query_row(&sql, [id], read).optional()?)
     }
 
-    pub fn vault_open_count(&self) -> Result<usize> {
-        let count: i64 = self.db.query_row(
-            "SELECT COUNT(*) FROM vault_tasks WHERE state = 'open'",
-            [],
-            |row| row.get(0),
-        )?;
-        Ok(usize::try_from(count).unwrap_or(0))
-    }
-
     /// Records what a scan of vault `vault` found. `claim`: a person just chose the folder, so
     /// these tasks are this PC's now. Otherwise another PC's tasks are left to it. `missing` are
     /// tasks whose line is not in the note any more. `true`: something changed.
