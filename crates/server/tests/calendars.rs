@@ -164,7 +164,7 @@ async fn a_refused_password_and_a_dead_server_add_nothing_and_say_why() {
     for bad in [
         ("no-at-sign", SECRET.as_str()),
         ("a:b@example.com", SECRET.as_str()),
-        (FIRST, ""),
+        (FIRST, &SECRET[..0]),
     ] {
         let answer = add(&mut visitor, bad.0, bad.1).await;
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
