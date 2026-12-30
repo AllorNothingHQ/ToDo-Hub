@@ -2,16 +2,17 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::http::{Request, StatusCode, header};
 use common::{PASSWORD, Site, Visitor};
 use todo_hub_calendars::Rules;
-use todo_hub_calendars::fake::{Fake, Mode};
+use todo_hub_calendars::fake::{Fake, Mode, password};
 
 const FIRST: &str = "someone@example.com";
 const SECOND: &str = "other@example.com";
-const SECRET: &str = "abcd-efgh-ijkl-mnop";
+static SECRET: LazyLock<String> = LazyLock::new(password);
+static OTHER: LazyLock<String> = LazyLock::new(password);
 
 /// An all-day event on a date near today, so that it shows on Today and Upcoming.
 fn event(uid: &str, title: &str, days: i64, extra: &str) -> String {
@@ -25,8 +26,8 @@ fn event(uid: &str, title: &str, days: i64, extra: &str) -> String {
 
 fn fake() -> Fake {
     let fake = Fake::start();
-    fake.account(FIRST, SECRET);
-    fake.account(SECOND, "zzzz-zzzz-zzzz-zzzz");
+    fake.account(FIRST, &SECRET);
+    fake.account(SECOND, &OTHER);
     fake.calendar(FIRST, "home", "Home things");
     fake.calendar(SECOND, "club", "Club nights");
     fake.put(
@@ -68,16 +69,16 @@ async fn two_accounts_show_on_every_screen_and_are_removed_again() {
     assert!(empty.contains("app-specific password"), "{empty}");
 
     // Spaces that come along from copying are dropped.
-    let answer = add(&mut visitor, FIRST, " abcd-efgh-ijkl-mnop ").await;
+    let answer = add(&mut visitor, FIRST, &format!(" {} ", *SECRET)).await;
     assert_eq!(answer.location(), "/accounts", "{}", answer.body);
-    let answer = add(&mut visitor, SECOND, "zzzz-zzzz-zzzz-zzzz").await;
+    let answer = add(&mut visitor, SECOND, &OTHER).await;
     assert_eq!(answer.location(), "/accounts", "{}", answer.body);
 
     let accounts = visitor.get("/accounts").await.body;
     for words in [FIRST, SECOND, "Home things", "Club nights", "Fetched"] {
         assert!(accounts.contains(words), "{words}");
     }
-    assert!(!accounts.contains(SECRET));
+    assert!(!accounts.contains(SECRET.as_str()));
 
     let today = visitor.get("/").await.body;
     assert!(today.contains("Dentist"), "{today}");
@@ -152,16 +153,17 @@ async fn a_refused_password_and_a_dead_server_add_nothing_and_say_why() {
     let fake = fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
-    let answer = add(&mut visitor, FIRST, "wrong-words").await;
+    let wrong = password();
+    let answer = add(&mut visitor, FIRST, &wrong).await;
     assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(answer.body.contains("Apple refused the password"));
-    assert!(!answer.body.contains("wrong-words"));
+    assert!(!answer.body.contains(&wrong));
     fake.mode(Mode::Garbage);
-    let answer = add(&mut visitor, FIRST, SECRET).await;
+    let answer = add(&mut visitor, FIRST, &SECRET).await;
     assert!(answer.body.contains("could not be read"), "{}", answer.body);
     for bad in [
-        ("no-at-sign", SECRET),
-        ("a:b@example.com", SECRET),
+        ("no-at-sign", SECRET.as_str()),
+        ("a:b@example.com", SECRET.as_str()),
         (FIRST, ""),
     ] {
         let answer = add(&mut visitor, bad.0, bad.1).await;
@@ -175,14 +177,15 @@ async fn later_failures_keep_the_appointments_and_a_refused_password_stops_the_t
     let fake = fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
-    add(&mut visitor, FIRST, SECRET).await;
+    add(&mut visitor, FIRST, &SECRET).await;
     fake.mode(Mode::Broken);
     visitor.post("/calendars/refresh", &[]).await;
     assert!(visitor.get("/").await.body.contains("Dentist"));
     assert!(visitor.get("/accounts").await.body.contains("error 500"));
 
     fake.mode(Mode::Normal);
-    fake.account(FIRST, "new-password-at-apple");
+    let renewed = password();
+    fake.account(FIRST, &renewed);
     visitor.post("/calendars/refresh", &[]).await;
     let accounts = visitor.get("/accounts").await.body;
     assert!(accounts.contains("Apple refused the password"));
@@ -191,7 +194,7 @@ async fn later_failures_keep_the_appointments_and_a_refused_password_stops_the_t
     visitor.post("/calendars/refresh", &[]).await;
     assert!(fake.log().is_empty(), "tried again with a refused password");
 
-    add(&mut visitor, FIRST, "new-password-at-apple").await;
+    add(&mut visitor, FIRST, &renewed).await;
     let accounts = visitor.get("/accounts").await.body;
     assert!(!accounts.contains("Apple refused"));
 }
@@ -201,7 +204,7 @@ async fn a_connected_pc_gets_the_snapshot_with_its_token_only() {
     let fake = fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
-    add(&mut visitor, FIRST, SECRET).await;
+    add(&mut visitor, FIRST, &SECRET).await;
 
     let mut stranger = site.visitor();
     assert_eq!(
@@ -222,8 +225,11 @@ async fn a_connected_pc_gets_the_snapshot_with_its_token_only() {
         .await;
     assert_eq!(answer.status, StatusCode::OK);
     assert!(answer.body.contains(FIRST) && answer.body.contains("Dentist"));
-    for secret in [SECRET, "sealed", PASSWORD] {
-        assert!(!answer.body.contains(secret), "{secret}");
+    for (what, secret) in [SECRET.as_str(), "sealed", PASSWORD].iter().enumerate() {
+        assert!(
+            !answer.body.contains(secret),
+            "secret {what} is in the answer"
+        );
     }
 }
 
@@ -253,12 +259,12 @@ async fn the_log_never_has_the_password() {
     let fake = fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
-    add(&mut visitor, FIRST, SECRET).await;
-    fake.account(FIRST, "changed");
+    add(&mut visitor, FIRST, &SECRET).await;
+    fake.account(FIRST, &password());
     visitor.post("/calendars/refresh", &[]).await;
     let log = String::from_utf8_lossy(&kept.0.lock().unwrap()).into_owned();
     assert!(log.contains("not fetched"), "nothing was logged");
     // Nor as the request header carries it.
-    let header = data_encoding::BASE64.encode(format!("{FIRST}:{SECRET}").as_bytes());
-    assert!(!log.contains(SECRET) && !log.contains(&header));
+    let header = data_encoding::BASE64.encode(format!("{FIRST}:{}", *SECRET).as_bytes());
+    assert!(!log.contains(SECRET.as_str()) && !log.contains(&header));
 }

@@ -2,13 +2,15 @@
 
 mod common;
 
+use std::sync::LazyLock;
+
 use common::{Pc, Server};
 use todo_hub_calendars::Rules;
-use todo_hub_calendars::fake::Fake;
+use todo_hub_calendars::fake::{Fake, password};
 use todo_hub_server::Link;
 
 const ADDRESS: &str = "someone@example.com";
-const SECRET: &str = "abcd-efgh-ijkl-mnop";
+static SECRET: LazyLock<String> = LazyLock::new(password);
 
 fn event(title: &str) -> String {
     format!(
@@ -28,11 +30,11 @@ fn titles(pc: &Pc) -> String {
 #[test]
 fn appointments_come_with_sync_and_leave_with_the_account() {
     let fake = Fake::start();
-    fake.account(ADDRESS, SECRET);
+    fake.account(ADDRESS, &SECRET);
     fake.calendar(ADDRESS, "home", "Home things");
     fake.put(ADDRESS, "home", "a.ics", &event("Dentist"));
     let mut server = Server::with_calendars(Rules::test(&fake.url()));
-    server.post("/accounts", &[("address", ADDRESS), ("password", SECRET)]);
+    server.post("/accounts", &[("address", ADDRESS), ("password", &SECRET)]);
     let pc = Pc::connected(&mut server, "Desk");
 
     assert!(titles(&pc).contains("Dentist"));
@@ -53,7 +55,7 @@ fn appointments_come_with_sync_and_leave_with_the_account() {
     assert!(titles(&pc).is_empty());
     assert!(pc.store().calendar_accounts().unwrap().is_empty());
 
-    server.post("/accounts", &[("address", ADDRESS), ("password", SECRET)]);
+    server.post("/accounts", &[("address", ADDRESS), ("password", &SECRET)]);
     pc.sync();
     assert!(titles(&pc).contains("Dentist moved"));
     pc.client.disconnect().unwrap();

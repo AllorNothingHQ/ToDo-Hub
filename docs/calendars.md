@@ -76,7 +76,7 @@ An account has a `source` (`apple`). Google calendars and appointments from emai
 ## Trying it without Apple
 
 ```sh
-cargo run -p todo-hub-calendars --features test-server --example fake-caldav
+cargo run -p todo-hub-calendars --features test-server --example fake-caldav -- invented-words
 ```
 
-It serves invented calendars on `127.0.0.1:20192`. A program built with the Cargo feature `test-server` (`cargo run -p todo-hub-server --features test-server --bin todo-hub`) talks to it instead of Apple when `TODOHUB_TEST_CALDAV_URL` is set. Released builds do not have the feature, so no setting can point them elsewhere; CI checks the image for it.
+It serves invented calendars on `127.0.0.1:20192` for `first@example.com` and `second@example.com`, with the password given on the command line. A program built with the Cargo feature `test-server` (`cargo run -p todo-hub-server --features test-server --bin todo-hub`) talks to it instead of Apple when `TODOHUB_TEST_CALDAV_URL` is set. Released builds do not have the feature, so no setting can point them elsewhere; CI checks the image for it.

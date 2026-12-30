@@ -1,12 +1,13 @@
 //! The CalDAV client against a fake server with invented data.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
-use todo_hub_calendars::fake::{Fake, Mode};
+use todo_hub_calendars::fake::{Fake, Mode, password};
 use todo_hub_calendars::{Client, Error, Fetched, Known, Rules, fetch};
 
 const ADDRESS: &str = "someone@example.com";
-const PASSWORD: &str = "abcd-efgh-ijkl-mnop";
+static PASSWORD: LazyLock<String> = LazyLock::new(password);
 
 fn event(uid: &str, title: &str) -> String {
     format!(
@@ -16,7 +17,7 @@ fn event(uid: &str, title: &str) -> String {
 
 fn fake() -> Fake {
     let fake = Fake::start();
-    fake.account(ADDRESS, PASSWORD);
+    fake.account(ADDRESS, &PASSWORD);
     fake.calendar(ADDRESS, "home", "Home");
     fake.calendar(ADDRESS, "work", "Work");
     fake.put(ADDRESS, "home", "a.ics", &event("a", "Dentist"));
@@ -55,7 +56,7 @@ fn titles(calendar: &Fetched) -> Vec<String> {
 #[test]
 fn fetches_calendars_and_then_only_what_changed() {
     let fake = fake();
-    let client = client(&fake, PASSWORD);
+    let client = client(&fake, &PASSWORD);
     let first = fetch(&client, &[]).unwrap();
     let names: Vec<_> = first.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Home", "Work"]);
@@ -87,7 +88,7 @@ fn fetches_calendars_and_then_only_what_changed() {
 #[test]
 fn only_read_requests_are_sent() {
     let fake = fake();
-    fetch(&client(&fake, PASSWORD), &[]).unwrap();
+    fetch(&client(&fake, &PASSWORD), &[]).unwrap();
     let log = fake.log();
     assert!(!log.is_empty());
     for request in log {
@@ -133,28 +134,29 @@ fn no_writing_method_is_in_the_code() {
 #[test]
 fn a_refused_password_a_dead_server_and_nonsense() {
     let fake = fake();
-    let refused = fetch(&client(&fake, "wrong"), &[]).unwrap_err();
+    let wrong = password();
+    let refused = fetch(&client(&fake, &wrong), &[]).unwrap_err();
     assert_eq!(refused, Error::Refused);
-    assert!(!refused.to_string().contains("wrong"));
+    assert!(!refused.to_string().contains(&wrong));
 
-    let gone = Client::new(Rules::test("http://127.0.0.1:9"), ADDRESS, PASSWORD);
+    let gone = Client::new(Rules::test("http://127.0.0.1:9"), ADDRESS, &PASSWORD);
     assert_eq!(fetch(&gone, &[]).unwrap_err(), Error::Unreachable);
 
     for mode in [Mode::Garbage, Mode::Deep, Mode::Empty, Mode::Broken] {
         fake.mode(mode);
-        let error = fetch(&client(&fake, PASSWORD), &[]).unwrap_err();
+        let error = fetch(&client(&fake, &PASSWORD), &[]).unwrap_err();
         assert!(
             matches!(error, Error::Answer | Error::Status(500)),
             "{error:?}"
         );
-        assert!(!error.to_string().contains(PASSWORD));
+        assert!(!error.to_string().contains(PASSWORD.as_str()));
     }
 }
 
 #[test]
 fn a_partial_answer_gives_nothing_at_all() {
     let fake = fake();
-    let client = client(&fake, PASSWORD);
+    let client = client(&fake, &PASSWORD);
     for mode in [
         Mode::CutCalendars,
         Mode::NoCalendars,
@@ -175,7 +177,7 @@ fn the_password_goes_nowhere_else() {
         Mode::Elsewhere(foreign.url()),
     ] {
         fake.mode(mode);
-        let error = fetch(&client(&fake, PASSWORD), &[]).unwrap_err();
+        let error = fetch(&client(&fake, &PASSWORD), &[]).unwrap_err();
         assert_eq!(error, Error::Foreign);
     }
     assert!(foreign.log().is_empty(), "the foreign server was asked");
@@ -185,7 +187,7 @@ fn the_password_goes_nowhere_else() {
 fn a_redirect_on_the_same_server_is_followed() {
     let fake = fake();
     fake.mode(Mode::Moved);
-    assert_eq!(fetch(&client(&fake, PASSWORD), &[]).unwrap().len(), 2);
+    assert_eq!(fetch(&client(&fake, &PASSWORD), &[]).unwrap().len(), 2);
 }
 
 #[test]

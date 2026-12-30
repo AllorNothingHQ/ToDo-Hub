@@ -3,8 +3,6 @@
 
 use todo_hub_calendars::fake::Fake;
 
-const PASSWORD: &str = "abcd-efgh-ijkl-mnop";
-
 fn event(uid: &str, lines: &str) -> String {
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n{}END:VEVENT\r\nEND:VCALENDAR\r\n",
@@ -13,8 +11,13 @@ fn event(uid: &str, lines: &str) -> String {
 }
 
 fn main() {
-    let address = std::env::args()
-        .nth(1)
+    let mut arguments = std::env::args().skip(1);
+    let Some(chosen) = arguments.next() else {
+        eprintln!("usage: fake-caldav <password for the invented accounts> [address]");
+        std::process::exit(2);
+    };
+    let address = arguments
+        .next()
         .unwrap_or_else(|| "127.0.0.1:20192".to_owned());
     let fake = Fake::listen(&address);
     let today = jiff::Zoned::now().date();
@@ -30,7 +33,7 @@ fn main() {
         ("second@example.com", "club", "Club"),
     ];
     for (user, id, name) in calendars {
-        fake.account(user, PASSWORD);
+        fake.account(user, &chosen);
         fake.calendar(user, id, name);
     }
     let zone = ";TZID=Europe/Berlin";
@@ -96,7 +99,7 @@ fn main() {
         );
     }
     println!("Fake calendar server at {}", fake.url());
-    println!("Accounts first@example.com and second@example.com, password {PASSWORD}");
+    println!("Accounts first@example.com and second@example.com, with the password you gave.");
     loop {
         std::thread::park();
     }

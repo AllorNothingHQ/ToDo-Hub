@@ -1,11 +1,30 @@
 //! A small CalDAV server with invented data, for tests and trials. Only in test builds.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::dav::escape;
+
+/// A password in the shape Apple gives them, new at every call, so that none is written down.
+pub fn password() -> String {
+    let random = RandomState::new();
+    let groups: Vec<String> = (0..4u32)
+        .map(|group| {
+            let mut number = random.hash_one(group);
+            (0..4)
+                .map(|_| {
+                    let letter = char::from(b'a' + (number % 26) as u8);
+                    number /= 26;
+                    letter
+                })
+                .collect()
+        })
+        .collect();
+    groups.join("-")
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Mode {
