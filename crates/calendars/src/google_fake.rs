@@ -75,6 +75,8 @@ struct State {
     client: (String, String),
     users: BTreeMap<String, User>,
     signs_in_as: String,
+    /// Accounts that sign in one after the other, for trials.
+    turns: Vec<String>,
     consent: Consent,
     codes: BTreeMap<String, Code>,
     /// Refresh token: whose, and with which permissions.
@@ -146,6 +148,11 @@ impl Fake {
 
     pub fn signs_in_as(&self, address: &str) {
         lock(&self.state).signs_in_as = address.to_owned();
+    }
+
+    /// Each sign-in from now on is the next of these accounts.
+    pub fn takes_turns(&self, addresses: &[&str]) {
+        lock(&self.state).turns = addresses.iter().map(|a| (*a).to_owned()).collect();
     }
 
     pub fn consent(&self, consent: Consent) {
@@ -337,6 +344,11 @@ fn sign_in_page(state: &mut State, request: &Request) -> Reply {
         || get("response_type") != "code"
     {
         return failed("400 Bad Request", "invalid_request");
+    }
+    if !state.turns.is_empty() {
+        let next = state.turns.remove(0);
+        state.signs_in_as.clone_from(&next);
+        state.turns.push(next);
     }
     let back = if state.consent == Consent::No {
         format!("{redirect}/?error=access_denied&state={}", get("state"))

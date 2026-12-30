@@ -2,7 +2,7 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault and Apple calendars work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Google calendars and email are not built yet.
+**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault and Apple and Google calendars work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Email is not built yet.
 
 ## The problem it solves
 
@@ -14,7 +14,7 @@ Tasks sit in notes, appointments sit in several calendars, and some appointments
 - [x] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
 - [x] Unfinished tasks from an Obsidian vault: tick them or add a line under them
 - [x] Appointments from several Apple calendar accounts, read only
-- [ ] Appointments from Google calendars, read only
+- [x] Appointments from several Google calendar accounts, read only
 - [ ] Appointments found in several Google and Apple mailboxes, read only
 - [x] Month, week and agenda views
 - [ ] A Windows desktop widget with the next 3 days
@@ -52,6 +52,16 @@ Open Accounts and choose "Add Apple account". It needs your Apple Account email 
 - With a server, add accounts on the server: it fetches, and the Windows app gets the appointments with sync. Without one, the app fetches itself.
 
 Details and limits: [docs/calendars.md](docs/calendars.md).
+
+## Google calendars
+
+Sign in with the Windows app: Google does not allow the sign-in on a home server. Open Accounts and choose "Add Google account".
+
+- You need your own free Google app registration of the type "Desktop app", and it must be "In production", or Google ends the access after 7 days. The app shows the steps; they are also in [docs/calendars.md](docs/calendars.md#your-own-app-registration).
+- Google warns that it has not verified the app. It is your own app.
+- ToDo-Hub asks only to read your calendar list and events.
+- If the app is connected to your server, it hands the access to the server, sealed. Type the code the app shows on the server's Accounts page.
+- Removing an account deletes it in ToDo-Hub. To also end the access at Google, open <https://myaccount.google.com/permissions>.
 
 ## Your Obsidian vault
 
@@ -101,7 +111,7 @@ The app shows the same screens as the server. It runs them itself, reachable fro
 1. On the server, open Settings and choose "Add a PC" under PCs. It shows a pairing code that works once, for 10 minutes.
 2. In the app, open Settings and enter the server's address, the code and a name for this PC.
 
-After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync (with the server's calendars). The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
+After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync (with the server's calendars) and handing over a Google sign-in that you still approve on the server. The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
 
 Plain `http://` is accepted for addresses on your own network only. From anywhere else the address must be `https://`. Over plain HTTP, others on the same network could read what is sent, the token included.
 
