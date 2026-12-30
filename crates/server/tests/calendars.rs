@@ -284,7 +284,7 @@ async fn a_first_fetch_that_breaks_off_keeps_what_it_read_and_goes_on() {
     assert_eq!(answer.location(), "/accounts", "{}", answer.body);
     assert_eq!(site.store().calendar_records().unwrap().len(), 50);
     let accounts = visitor.get("/accounts").await.body;
-    assert!(accounts.contains("error 500"), "{accounts}");
+    assert!(accounts.contains("error 500"), "the page does not say why");
     assert!(!accounts.contains("not reachable"));
 
     fake.mode(Mode::Normal);

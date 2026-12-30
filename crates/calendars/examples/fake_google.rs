@@ -48,7 +48,7 @@ fn main() {
         json!({"id": "c", "summary": "Rehearsal", "recurrence": ["RRULE:FREQ=WEEKLY;COUNT=6"],
                "start": timed(1, "19:00"), "end": timed(1, "21:00")}),
     );
-    println!("fake Google on {} for {first} and {second}", fake.url());
+    println!("fake Google on {} for two invented accounts", fake.url());
     loop {
         std::thread::park();
     }
