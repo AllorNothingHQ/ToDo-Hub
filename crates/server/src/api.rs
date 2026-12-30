@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use todo_hub_store::{Error, SyncRequest};
 
 use crate::auth::Visitor;
+use crate::handover::Upload;
 use crate::{App, Failure};
 
 /// Device tokens start with this (S-TOK-1).
@@ -77,6 +78,8 @@ pub fn router(app: Arc<App>) -> Router<Arc<App>> {
         .route("/api/sync", post(sync))
         .route("/api/calendars", get(calendars))
         .route("/api/calendars/refresh", post(refresh_calendars))
+        .route("/api/google/offer", get(google_offer))
+        .route("/api/google", post(google_upload))
         // The token is checked before the body is read.
         .route_layer(from_fn_with_state(app.clone(), require_device))
         .route_layer(DefaultBodyLimit::max(SYNC_BODY_LIMIT))
@@ -135,6 +138,24 @@ async fn calendars(State(app): State<Arc<App>>) -> Result<Response, Failure> {
 async fn refresh_calendars(State(app): State<Arc<App>>) -> Result<Response, Failure> {
     tokio::task::spawn_blocking(move || app.fetch_calendars(true)).await??;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The server's half of the key for one Google sign-in from a PC.
+async fn google_offer(State(app): State<Arc<App>>) -> Response {
+    match app.google_offer() {
+        Some(offer) => Json(offer).into_response(),
+        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A sealed Google sign-in. It only waits until a signed-in person takes it.
+async fn google_upload(State(app): State<Arc<App>>, Json(upload): Json<Upload>) -> StatusCode {
+    if app.google_upload(&upload) {
+        tracing::info!("a PC sent a Google sign-in; it waits on the Accounts page");
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::BAD_REQUEST
+    }
 }
 
 #[derive(Deserialize)]

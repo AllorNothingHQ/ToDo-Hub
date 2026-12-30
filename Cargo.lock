@@ -4281,6 +4281,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "aon-signin",
+ "aws-lc-rs",
  "axum",
  "data-encoding",
  "getrandom 0.4.4",
@@ -4321,6 +4322,7 @@ dependencies = [
  "jiff",
  "rusqlite",
  "serde",
+ "serde_json",
  "tempfile",
  "todo-hub-calendars",
  "todo-hub-core",

@@ -1,14 +1,15 @@
 //! Fetching the linked calendar accounts, and placing what was fetched on days. See
 //! docs/calendars.md.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use todo_hub_calendars::google::{self, Credentials};
 use todo_hub_calendars::{
-    Client, Error, Fetched, Found, Known, Occurrence, Read, Record, fetch, look, occurrences,
+    Client, Error, Fetched, Known, Occurrence, Read, Record, fetch, look, occurrences,
 };
 use todo_hub_store::{
     CalendarAccount, CalendarInfo, CalendarRecord, FetchedCalendar, FetchedEvent, MAX_ACCOUNTS,
@@ -29,6 +30,9 @@ const MAX_SHOWN: usize = 5000;
 const EXPAND_FOR: Duration = Duration::from_secs(2);
 const ADDRESS_LIMIT: usize = 254;
 const PASSWORD_LIMIT: usize = 200;
+/// The first wait after "too many requests"; each further one is twice as long.
+const FIRST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
 const NOT_KEPT: &str = "The calendars are larger than ToDo-Hub keeps. Nothing was changed.";
 const NOT_OPENED: &str =
     "The saved password cannot be read, because the key file changed. Add the account again.";
@@ -76,9 +80,44 @@ fn known(store: &Store, account: &str) -> anyhow::Result<Vec<Known>> {
             href: calendar.href,
             marker: calendar.marker,
             events: calendar.events,
-            records: Default::default(),
+            records: calendar.records,
         })
         .collect())
+}
+
+/// Why a fetch did not work, whoever was asked.
+struct Problem {
+    words: String,
+    /// No further try until the person does something.
+    pause: bool,
+    /// "Too many requests", with the wait asked for in seconds.
+    wait: Option<u32>,
+    from: &'static str,
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        Self {
+            words: error.to_string(),
+            pause: error == Error::Refused,
+            wait: matches!(error, Error::Status(429 | 503)).then_some(0),
+            from: "Apple",
+        }
+    }
+}
+
+impl From<google::Error> for Problem {
+    fn from(error: google::Error) -> Self {
+        Self {
+            words: error.to_string(),
+            pause: error.needs_person(),
+            wait: match error {
+                google::Error::Busy(seconds) => Some(seconds),
+                _ => None,
+            },
+            from: "Google",
+        }
+    }
 }
 
 /// Which accounts are being read right now. Each has a thread of its own, so that a slow one
@@ -87,11 +126,36 @@ fn known(store: &Store, account: &str) -> anyhow::Result<Vec<Known>> {
 pub(crate) struct Fetching {
     busy: Mutex<HashSet<String>>,
     done: Condvar,
+    /// Accounts that were told to wait: until when, and how often in a row.
+    waits: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 impl Fetching {
     pub(crate) fn reads(&self, account: &str) -> bool {
         lock(&self.busy).contains(account)
+    }
+
+    /// Whether the account still has to wait before it is asked again.
+    fn held(&self, account: &str) -> bool {
+        lock(&self.waits)
+            .get(account)
+            .is_some_and(|(until, _)| Instant::now() < *until)
+    }
+
+    /// Notes another "too many requests" and returns how long to wait now.
+    fn hold(&self, account: &str, asked: u32) -> Duration {
+        let mut waits = lock(&self.waits);
+        let tries = waits.get(account).map_or(0, |(_, tries)| *tries);
+        let grown = FIRST_WAIT.saturating_mul(1u32 << tries.min(12));
+        let wait = grown
+            .max(Duration::from_secs(asked.into()))
+            .min(LONGEST_WAIT);
+        waits.insert(account.to_owned(), (Instant::now() + wait, tries + 1));
+        wait
+    }
+
+    fn release(&self, account: &str) {
+        lock(&self.waits).remove(account);
     }
 
     fn wait(&self, accounts: &[String], limit: Duration) {
@@ -165,29 +229,65 @@ impl App {
     }
 
     fn fetch_account(&self, account: &CalendarAccount) -> anyhow::Result<()> {
-        let Ok(password) = self.sealer.open(&account.sealed, &owner(&account.id)) else {
+        if self.fetching.held(&account.id) {
+            return Ok(());
+        }
+        let Ok(secret) = self.sealer.open(&account.sealed, &owner(&account.id)) else {
             self.store()
                 .calendar_problem(&account.id, NOT_OPENED, true)?;
             return Ok(());
         };
         let known = known(&self.store(), &account.id)?;
-        let client = Client::new(self.calendars.clone(), &account.address, &password);
-        // The database is free while Apple is asked.
-        match fetch(&client, &known) {
-            Ok(found) => self.take(&account.id, found)?,
-            Err(error) => self.failed(&account.id, &error)?,
+        // The database is free while Apple or Google is asked.
+        match account.source.as_str() {
+            "apple" => {
+                let client = Client::new(self.calendars.clone(), &account.address, &secret);
+                match fetch(&client, &known) {
+                    Ok(found) => {
+                        let stopped = found.stopped;
+                        self.take(&account.id, found.calendars, stopped.is_none())?;
+                        self.after(&account.id, stopped.map(Problem::from))?;
+                    }
+                    Err(error) => self.after(&account.id, Some(error.into()))?,
+                }
+            }
+            "google" => {
+                let Ok(credentials) = serde_json::from_str::<Credentials>(&secret) else {
+                    self.store()
+                        .calendar_problem(&account.id, NOT_OPENED, true)?;
+                    return Ok(());
+                };
+                match google::fetch(&self.google_endpoints, &credentials, &known) {
+                    Ok(looked) => {
+                        if let Some(refresh_token) = looked.refresh_token {
+                            let secret = serde_json::to_string(&Credentials {
+                                refresh_token,
+                                ..credentials
+                            })?;
+                            let sealed = self.sealer.seal(&secret, &owner(&account.id))?;
+                            self.store().set_calendar_secret(&account.id, &sealed)?;
+                        }
+                        let stopped = looked.found.stopped;
+                        self.take(&account.id, looked.found.calendars, stopped.is_none())?;
+                        self.after(&account.id, stopped.map(Problem::from))?;
+                    }
+                    Err(error) => self.after(&account.id, Some(error.into()))?,
+                }
+            }
+            other => tracing::warn!(source = other, "an account of an unknown kind"),
         }
         Ok(())
     }
 
     /// Keeps what a fetch found, also if it broke off on the way.
-    fn take(&self, account: &str, found: Found) -> anyhow::Result<()> {
-        let kept = kept(found.calendars);
+    fn take(&self, account: &str, found: Vec<Fetched>, whole: bool) -> anyhow::Result<()> {
+        let kept = kept(found);
         let applied = {
             let store = self.store();
-            match found.stopped {
-                None => store.apply_fetch(account, &kept),
-                Some(_) => store.apply_partial_fetch(account, &kept),
+            if whole {
+                store.apply_fetch(account, &kept)
+            } else {
+                store.apply_partial_fetch(account, &kept)
             }
         };
         match applied {
@@ -197,16 +297,25 @@ impl App {
             }
             Err(error) => return Err(error.into()),
         }
-        if let Some(error) = found.stopped {
-            self.failed(account, &error)?;
-        }
         Ok(())
     }
 
-    fn failed(&self, account: &str, error: &Error) -> anyhow::Result<()> {
-        tracing::warn!(%error, "a calendar account was not fetched");
+    fn after(&self, account: &str, problem: Option<Problem>) -> anyhow::Result<()> {
+        let Some(mut problem) = problem else {
+            self.fetching.release(account);
+            return Ok(());
+        };
+        if let Some(asked) = problem.wait {
+            let wait = self.fetching.hold(account, asked);
+            let minutes = wait.as_secs().div_ceil(60);
+            problem.words = format!(
+                "{} is asking to wait. ToDo-Hub tries again in about {minutes} min.",
+                problem.from
+            );
+        }
+        tracing::warn!(error = %problem.words, "a calendar account was not fetched");
         self.store()
-            .calendar_problem(account, &error.to_string(), *error == Error::Refused)?;
+            .calendar_problem(account, &problem.words, problem.pause)?;
         Ok(())
     }
 
@@ -237,7 +346,7 @@ impl App {
         }
         let client = Client::new(self.calendars.clone(), address, &password);
         let found = look(&client).map_err(|error| error.to_string())?;
-        self.keep_account("apple", address, &password, found)
+        self.keep_account("apple", address, &password, found, true)
     }
 
     /// Saves an account whose access works, then reads its calendars.
@@ -247,6 +356,7 @@ impl App {
         address: &str,
         secret: &str,
         calendars: Vec<Fetched>,
+        wait: bool,
     ) -> Result<(), String> {
         let failed = |error: &dyn std::fmt::Display| {
             tracing::error!(%error, "an account was not added");
@@ -279,8 +389,12 @@ impl App {
         };
         if let Some(account) = account {
             let id = account.id.clone();
+            // A new access may be asked at once.
+            self.fetching.release(&id);
             self.start_fetch(account);
-            self.fetching.wait(&[id], WAIT);
+            if wait {
+                self.fetching.wait(&[id], WAIT);
+            }
         }
         Ok(())
     }

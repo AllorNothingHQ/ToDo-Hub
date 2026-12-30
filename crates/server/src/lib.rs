@@ -6,6 +6,8 @@ mod auth;
 mod calendar_pages;
 mod calendars;
 mod desktop;
+mod google;
+pub mod handover;
 mod notes;
 mod pages;
 
@@ -27,6 +29,7 @@ use axum::routing::{get, post};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use todo_hub_calendars::Rules;
+use todo_hub_calendars::google::Endpoints;
 use todo_hub_store::Store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -50,6 +53,8 @@ pub struct Config {
     pub cors_origins: String,
     /// Where calendar passwords may be sent.
     pub calendars: Rules,
+    /// Where Google is.
+    pub google: Endpoints,
 }
 
 impl Config {
@@ -76,6 +81,7 @@ impl Config {
             trusted_proxies: var("TRUSTED_PROXIES").unwrap_or_default(),
             cors_origins: var("CORS_ORIGINS").unwrap_or_default(),
             calendars: Rules::from_env(),
+            google: Endpoints::from_env(),
         })
     }
 }
@@ -94,6 +100,8 @@ pub struct App {
     sealer: Sealer,
     calendars: Rules,
     fetching: calendars::Fetching,
+    google_endpoints: Endpoints,
+    google: google::Google,
     /// Set when this server is the inside of the Windows app.
     desktop: Option<Desktop>,
 }
@@ -153,6 +161,8 @@ impl App {
             sealer,
             calendars: config.calendars,
             fetching: Default::default(),
+            google_endpoints: config.google,
+            google: Default::default(),
             desktop,
         });
         app.ensure_setup_code()?;
@@ -301,6 +311,11 @@ pub fn router(app: Arc<App>) -> Router {
                 .route("/settings/vault", post(notes::save_settings))
                 .route("/settings/vault/folder", post(notes::choose_folder))
                 .route("/settings/vault/forget", post(notes::forget))
+                .route("/accounts/google", post(calendar_pages::sign_in_google))
+                .route(
+                    "/accounts/google/cancel",
+                    post(calendar_pages::cancel_google),
+                )
                 .route_layer(from_fn_with_state(app.clone(), auth::require_user)),
         )
     } else {
@@ -308,6 +323,11 @@ pub fn router(app: Arc<App>) -> Router {
             Router::new()
                 .route("/settings/pcs", post(actions::add_pc))
                 .route("/settings/pcs/{id}/remove", post(actions::remove_pc))
+                .route("/accounts/pending/{id}", post(calendar_pages::take_pending))
+                .route(
+                    "/accounts/pending/{id}/refuse",
+                    post(calendar_pages::refuse_pending),
+                )
                 .route_layer(from_fn_with_state(app.clone(), auth::require_user)),
         )
     };

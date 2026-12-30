@@ -246,6 +246,7 @@ fn window(site: &Site) -> Visitor<'_> {
 
 fn app_site() -> Site {
     Site::open(Some(Desktop {
+        browser: Box::new(|_| {}),
         notes: Arc::new(NoNotes),
         key: KEY.to_owned(),
         link: Arc::new(FakeLink::default()),

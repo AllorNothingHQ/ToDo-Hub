@@ -25,6 +25,10 @@ pub trait Link: Send + Sync {
     fn disconnect(&self) -> Result<(), String>;
     /// Asks the connected server to fetch its calendars now. Blocks.
     fn refresh_calendars(&self) {}
+    /// Hands a Google sign-in to the server, sealed. Returns the code to type there. Blocks.
+    fn send_google(&self, _secret: &[u8]) -> Result<String, String> {
+        Err("This computer is not connected to a server.".to_owned())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -96,6 +100,8 @@ pub struct Desktop {
     pub key: String,
     pub link: Arc<dyn Link>,
     pub notes: Arc<dyn Notes>,
+    /// Opens an address in the person's browser.
+    pub browser: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 /// In the app, refuses every request that does not carry the window key.

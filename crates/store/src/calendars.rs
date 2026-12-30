@@ -99,6 +99,8 @@ pub struct KnownCalendar {
     pub href: String,
     pub marker: Option<String>,
     pub events: HashMap<String, String>,
+    /// What is kept of each event that shows something.
+    pub records: HashMap<String, String>,
 }
 
 /// All a server hands to a connected PC. No password is in it.
@@ -369,17 +371,26 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         let mut events = self
             .db
-            .prepare("SELECT href, etag FROM calendar_events WHERE calendar_id = ?1")?;
+            .prepare("SELECT href, etag, record FROM calendar_events WHERE calendar_id = ?1")?;
         calendars
             .into_iter()
             .map(|(id, href, marker)| {
-                let events = events
-                    .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                let rows: Vec<(String, String, String)> = events
+                    .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                     .collect::<rusqlite::Result<_>>()?;
+                let records = rows
+                    .iter()
+                    .filter(|(_, _, record)| !record.is_empty())
+                    .map(|(href, _, record)| (href.clone(), record.clone()))
+                    .collect();
                 Ok(KnownCalendar {
                     href,
                     marker,
-                    events,
+                    events: rows
+                        .into_iter()
+                        .map(|(href, etag, _)| (href, etag))
+                        .collect(),
+                    records,
                 })
             })
             .collect()
@@ -398,6 +409,15 @@ impl Store {
         let tx = self.transaction()?;
         keep(&tx, account, found, false)?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// A new sealed secret for this computer's own account.
+    pub fn set_calendar_secret(&self, account: &str, sealed: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE calendar_accounts SET sealed = ?2 WHERE id = ?1 AND server = 0",
+            params![account, sealed],
+        )?;
         Ok(())
     }
 
