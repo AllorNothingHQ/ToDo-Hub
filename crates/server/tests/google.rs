@@ -367,6 +367,34 @@ async fn a_revoked_access_and_too_many_requests_stop_the_tries() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_fetch_that_began_before_a_new_sign_in_does_not_undo_it() {
+    let fake = google();
+    let pc = Pc::new(&fake, &Apple::start(), None);
+    let mut window = pc.window().await;
+    sign_in(&pc, &mut window, &fake, FIRST).await;
+    assert!(shows(&mut window, "Dentist at first").await);
+
+    // A fetch hangs at Google while the access is taken back and given anew.
+    fake.slow_once(Duration::from_secs(3));
+    let mut other = pc.site.visitor();
+    other.peer = window.peer;
+    other.cookie.clone_from(&window.cookie);
+    let old = async {
+        other.get("/accounts").await;
+        other.post("/calendars/refresh", &[]).await;
+    };
+    let new = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        fake.revoke(FIRST);
+        sign_in(&pc, &mut window, &fake, FIRST).await;
+    };
+    tokio::join!(old, new);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let page = window.get("/accounts").await.body;
+    assert!(!page.contains("Sign in again"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_connected_app_sends_the_access_to_its_server_and_keeps_none() {
     let fake = google();
     let pc = Pc::new(&fake, &Apple::start(), Some("http://box.local:20190"));

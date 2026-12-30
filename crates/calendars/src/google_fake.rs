@@ -83,6 +83,8 @@ struct State {
     grants: BTreeMap<String, (String, String)>,
     access: BTreeMap<String, String>,
     mode: Mode,
+    /// The next request to the calendar API is answered this much later.
+    slow: Option<std::time::Duration>,
     log: Vec<Logged>,
     version: u64,
     /// Markers older than this are too old.
@@ -235,6 +237,11 @@ impl Fake {
 
     pub fn clear_log(&self) {
         lock(&self.state).log.clear();
+    }
+
+    /// The next request to the calendar API, and only that one, is answered late.
+    pub fn slow_once(&self, wait: std::time::Duration) {
+        lock(&self.state).slow = Some(wait);
     }
 
     /// The secrets the fake handed out, so that a test can look for them where they must not be.
@@ -521,6 +528,13 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
     let Some(request) = read_request(&mut stream) else {
         return;
     };
+    let slow = request
+        .bearer
+        .as_ref()
+        .and_then(|_| lock(state).slow.take());
+    if let Some(wait) = slow {
+        std::thread::sleep(wait);
+    }
     let (status, header, body) = {
         let mut state = lock(state);
         let fields = if request.method == "POST" {

@@ -470,6 +470,7 @@ fn trouble_gives_the_right_error_and_takes_nothing_away() {
     let error = fetch(&endpoints(&fake), &credentials, &kept.known()).err();
     assert_eq!(error, Some(Error::SignInAgain));
     assert!(Error::SignInAgain.needs_person());
+    assert!(Error::Permission.needs_person());
     assert_eq!(kept.shown(), ["5 Dentist"]);
 }
 

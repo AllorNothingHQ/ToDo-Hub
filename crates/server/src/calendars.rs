@@ -72,6 +72,24 @@ fn kept(found: Vec<Fetched>) -> Vec<FetchedCalendar> {
         .collect()
 }
 
+/// Keeps what a fetch found, also if it broke off on the way.
+fn take(store: &Store, account: &str, found: Vec<Fetched>, whole: bool) -> anyhow::Result<()> {
+    let kept = kept(found);
+    let applied = if whole {
+        store.apply_fetch(account, &kept)
+    } else {
+        store.apply_partial_fetch(account, &kept)
+    };
+    match applied {
+        Ok(()) => {}
+        Err(todo_hub_store::Error::TooLarge) => {
+            store.calendar_problem(account, NOT_KEPT, false)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 fn known(store: &Store, account: &str) -> anyhow::Result<Vec<Known>> {
     Ok(store
         .known_calendars(account)?
@@ -128,6 +146,9 @@ pub(crate) struct Fetching {
     done: Condvar,
     /// Accounts that were told to wait: until when, and how often in a row.
     waits: Mutex<HashMap<String, (Instant, u32)>>,
+    /// How often an account's access was renewed. A fetch that began before the latest
+    /// renewal keeps nothing.
+    renewals: Mutex<HashMap<String, u64>>,
 }
 
 impl Fetching {
@@ -152,6 +173,18 @@ impl Fetching {
             .min(LONGEST_WAIT);
         waits.insert(account.to_owned(), (Instant::now() + wait, tries + 1));
         wait
+    }
+
+    fn renewals(&self, account: &str) -> u64 {
+        lock(&self.renewals)
+            .get(account)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn renewed(&self, account: &str) {
+        *lock(&self.renewals).entry(account.to_owned()).or_default() += 1;
+        self.release(account);
     }
 
     fn release(&self, account: &str) {
@@ -204,7 +237,7 @@ impl App {
             .iter()
             .filter(due)
             .map(|account| {
-                self.start_fetch(account.clone());
+                self.start_fetch(&account.id);
                 account.id.clone()
             })
             .collect();
@@ -215,92 +248,105 @@ impl App {
     }
 
     /// Reads one account on a thread of its own, unless it is being read already.
-    fn start_fetch(self: &Arc<Self>, account: CalendarAccount) {
-        if !lock(&self.fetching.busy).insert(account.id.clone()) {
+    fn start_fetch(self: &Arc<Self>, account: &str) {
+        if !lock(&self.fetching.busy).insert(account.to_owned()) {
             return;
         }
         let app = self.clone();
+        let id = account.to_owned();
         std::thread::spawn(move || {
-            let _turn = Turn(&app.fetching, account.id.clone());
-            if let Err(error) = app.fetch_account(&account) {
-                tracing::error!(error = %format!("{error:#}"), "calendars were not fetched");
+            let _turn = Turn(&app.fetching, id.clone());
+            // Once more for each new access that came while it was reading.
+            loop {
+                match app.fetch_account(&id) {
+                    Ok(renewals) if renewals != app.fetching.renewals(&id) => continue,
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::error!(error = %format!("{error:#}"), "calendars were not fetched");
+                    }
+                }
+                break;
             }
         });
     }
 
-    fn fetch_account(&self, account: &CalendarAccount) -> anyhow::Result<()> {
-        if self.fetching.held(&account.id) {
-            return Ok(());
-        }
-        let Ok(secret) = self.sealer.open(&account.sealed, &owner(&account.id)) else {
-            self.store()
-                .calendar_problem(&account.id, NOT_OPENED, true)?;
-            return Ok(());
+    /// Reads one account and returns how often its access had been renewed at the start.
+    fn fetch_account(&self, id: &str) -> anyhow::Result<u64> {
+        let (renewals, account, known) = {
+            let store = self.store();
+            let renewals = self.fetching.renewals(id);
+            let account = store.calendar_accounts()?.into_iter().find(|a| a.id == id);
+            let Some(account) = account else {
+                return Ok(renewals);
+            };
+            let known = known(&store, id)?;
+            (renewals, account, known)
         };
-        let known = known(&self.store(), &account.id)?;
+        if self.fetching.held(id) {
+            return Ok(renewals);
+        }
+        // What was found is written only if the access is still the one it was read with.
+        let current = || {
+            let store = self.store();
+            (self.fetching.renewals(id) == renewals).then_some(store)
+        };
+        let not_opened = || -> anyhow::Result<u64> {
+            if let Some(store) = current() {
+                store.calendar_problem(id, NOT_OPENED, true)?;
+            }
+            Ok(renewals)
+        };
+        let Ok(secret) = self.sealer.open(&account.sealed, &owner(id)) else {
+            return not_opened();
+        };
         // The database is free while Apple or Google is asked.
         match account.source.as_str() {
             "apple" => {
                 let client = Client::new(self.calendars.clone(), &account.address, &secret);
-                match fetch(&client, &known) {
+                let found = fetch(&client, &known);
+                let Some(store) = current() else {
+                    return Ok(renewals);
+                };
+                match found {
                     Ok(found) => {
                         let stopped = found.stopped;
-                        self.take(&account.id, found.calendars, stopped.is_none())?;
-                        self.after(&account.id, stopped.map(Problem::from))?;
+                        take(&store, id, found.calendars, stopped.is_none())?;
+                        self.after(&store, id, stopped.map(Problem::from))?;
                     }
-                    Err(error) => self.after(&account.id, Some(error.into()))?,
+                    Err(error) => self.after(&store, id, Some(error.into()))?,
                 }
             }
             "google" => {
                 let Ok(credentials) = serde_json::from_str::<Credentials>(&secret) else {
-                    self.store()
-                        .calendar_problem(&account.id, NOT_OPENED, true)?;
-                    return Ok(());
+                    return not_opened();
                 };
-                match google::fetch(&self.google_endpoints, &credentials, &known) {
+                let looked = google::fetch(&self.google_endpoints, &credentials, &known);
+                let Some(store) = current() else {
+                    return Ok(renewals);
+                };
+                match looked {
                     Ok(looked) => {
                         if let Some(refresh_token) = looked.refresh_token {
                             let secret = serde_json::to_string(&Credentials {
                                 refresh_token,
                                 ..credentials
                             })?;
-                            let sealed = self.sealer.seal(&secret, &owner(&account.id))?;
-                            self.store().set_calendar_secret(&account.id, &sealed)?;
+                            let sealed = self.sealer.seal(&secret, &owner(id))?;
+                            store.set_calendar_secret(id, &sealed)?;
                         }
                         let stopped = looked.found.stopped;
-                        self.take(&account.id, looked.found.calendars, stopped.is_none())?;
-                        self.after(&account.id, stopped.map(Problem::from))?;
+                        take(&store, id, looked.found.calendars, stopped.is_none())?;
+                        self.after(&store, id, stopped.map(Problem::from))?;
                     }
-                    Err(error) => self.after(&account.id, Some(error.into()))?,
+                    Err(error) => self.after(&store, id, Some(error.into()))?,
                 }
             }
             other => tracing::warn!(source = other, "an account of an unknown kind"),
         }
-        Ok(())
+        Ok(renewals)
     }
 
-    /// Keeps what a fetch found, also if it broke off on the way.
-    fn take(&self, account: &str, found: Vec<Fetched>, whole: bool) -> anyhow::Result<()> {
-        let kept = kept(found);
-        let applied = {
-            let store = self.store();
-            if whole {
-                store.apply_fetch(account, &kept)
-            } else {
-                store.apply_partial_fetch(account, &kept)
-            }
-        };
-        match applied {
-            Ok(()) => {}
-            Err(todo_hub_store::Error::TooLarge) => {
-                self.store().calendar_problem(account, NOT_KEPT, false)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-        Ok(())
-    }
-
-    fn after(&self, account: &str, problem: Option<Problem>) -> anyhow::Result<()> {
+    fn after(&self, store: &Store, account: &str, problem: Option<Problem>) -> anyhow::Result<()> {
         let Some(mut problem) = problem else {
             self.fetching.release(account);
             return Ok(());
@@ -314,8 +360,7 @@ impl App {
             );
         }
         tracing::warn!(error = %problem.words, "a calendar account was not fetched");
-        self.store()
-            .calendar_problem(account, &problem.words, problem.pause)?;
+        store.calendar_problem(account, &problem.words, problem.pause)?;
         Ok(())
     }
 
@@ -362,7 +407,7 @@ impl App {
             tracing::error!(%error, "an account was not added");
             "Something went wrong. The log says what.".to_owned()
         };
-        let account = {
+        let id = {
             let store = self.store();
             let id = store
                 .calendar_account_id(source, address)
@@ -381,20 +426,14 @@ impl App {
             store
                 .apply_partial_fetch(&id, &kept(calendars))
                 .map_err(|e| failed(&e))?;
-            store
-                .calendar_accounts()
-                .map_err(|e| failed(&e))?
-                .into_iter()
-                .find(|a| a.id == id)
+            // Under the same lock: a new access may be asked at once, and an older fetch keeps
+            // nothing.
+            self.fetching.renewed(&id);
+            id
         };
-        if let Some(account) = account {
-            let id = account.id.clone();
-            // A new access may be asked at once.
-            self.fetching.release(&id);
-            self.start_fetch(account);
-            if wait {
-                self.fetching.wait(&[id], WAIT);
-            }
+        self.start_fetch(&id);
+        if wait {
+            self.fetching.wait(&[id], WAIT);
         }
         Ok(())
     }
