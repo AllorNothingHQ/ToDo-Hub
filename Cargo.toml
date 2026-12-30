@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/aon-signin", "crates/core", "crates/server", "crates/store", "crates/sync"]
+members = ["crates/aon-signin", "crates/core", "crates/desktop", "crates/server", "crates/store", "crates/sync"]
 
 [workspace.package]
 version = "0.0.1"

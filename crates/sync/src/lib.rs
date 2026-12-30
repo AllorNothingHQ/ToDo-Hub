@@ -2,6 +2,8 @@
 //! it for as long as the app runs. See docs/sync.md.
 
 mod address;
+#[cfg(windows)]
+mod vault;
 
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -12,6 +14,8 @@ pub use address::server_address;
 use serde::{Deserialize, Serialize};
 use todo_hub_server::{DATABASE, Link, LinkStatus};
 use todo_hub_store::{Store, SyncAnswer};
+#[cfg(windows)]
+pub use vault::FileVault;
 
 /// How often the server is asked for news.
 const EVERY: Duration = Duration::from_secs(3);
