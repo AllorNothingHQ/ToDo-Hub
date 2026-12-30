@@ -88,9 +88,32 @@ fn column(entity: &str, field: &str) -> Option<(&'static str, &'static str, Kind
         ("deleted_at", NumberOrNull),
         ("withdrawn_at", NumberOrNull),
     ];
+    const VAULTS: [(&str, Kind); 2] = [("writing", Number), ("unread", Text)];
+    const VAULT_TASKS: [(&str, Kind); 12] = [
+        ("vault", Text),
+        ("note", Text),
+        ("heading", Text),
+        ("text", Text),
+        ("ord", Number),
+        ("equal", Number),
+        ("state", Text),
+        ("done_at", NumberOrNull),
+        ("due_date", TextOrNull),
+        ("priority", Number),
+        ("tags", Text),
+        ("starred", Number),
+    ];
+    const VAULT_REQUESTS: [(&str, Kind); 3] = [
+        ("ask", Text),
+        ("result", Text),
+        ("dismissed_at", NumberOrNull),
+    ];
     let (table, columns): (&'static str, &[(&'static str, Kind)]) = match entity {
         "lists" => ("lists", &LISTS),
         "tasks" => ("tasks", &TASKS),
+        "vaults" => ("vaults", &VAULTS),
+        "vault_tasks" => ("vault_tasks", &VAULT_TASKS),
+        "vault_requests" => ("vault_requests", &VAULT_REQUESTS),
         _ => return None,
     };
     let (name, kind) = columns.iter().find(|(name, _)| *name == field)?;
@@ -153,6 +176,20 @@ pub(crate) fn settle(tx: &Transaction<'_>, entity: &str, id: &str, field: &str) 
             )?;
             break;
         }
+    }
+    Ok(())
+}
+
+/// Puts records that an older version stored without knowing them into their rows.
+pub(crate) fn settle_stored(tx: &Transaction<'_>) -> Result<()> {
+    let fields: Vec<(String, String, String)> = tx
+        .prepare(
+            "SELECT DISTINCT entity, entity_id, field FROM changes WHERE entity LIKE 'vault%'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (entity, id, field) in fields {
+        settle(tx, &entity, &id, &field)?;
     }
     Ok(())
 }

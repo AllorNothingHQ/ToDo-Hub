@@ -10,8 +10,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{Cookie, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 use todo_hub_server::{App, Config, Desktop, WINDOW_COOKIE};
-use todo_hub_sync::{Client, TokenFile};
+use todo_hub_sync::{Client, Keeper, Picker, TokenFile};
 
 const WINDOW: &str = "main";
 const LOG: &str = "desktop.log";
@@ -21,6 +22,7 @@ pub fn run() {
     let result = tauri::Builder::default()
         // Must come first: a second start only brings up the running one.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| start(app.handle()))
         .on_window_event(|window, event| {
             // Closing hides it: the tray keeps the app and its sync running.
@@ -69,11 +71,28 @@ struct Inside {
     code: Arc<Mutex<String>>,
 }
 
-fn serve(config: Config) -> Result<Inside, Box<dyn std::error::Error>> {
+/// The folder dialog. The app never looks for a vault itself.
+fn folder_dialog(app: AppHandle) -> Picker {
+    Box::new(move || {
+        // Development builds only: a test cannot click through the system's dialog.
+        #[cfg(debug_assertions)]
+        if let Some(folder) = std::env::var_os("TODOHUB_DEBUG_VAULT_FOLDER") {
+            return Some(folder.into());
+        }
+        app.dialog()
+            .file()
+            .set_title("Choose your vault folder")
+            .blocking_pick_folder()
+            .and_then(|folder| folder.into_path().ok())
+    })
+}
+
+fn serve(config: Config, picker: Picker) -> Result<Inside, Box<dyn std::error::Error>> {
     let client = Arc::new(Client::open(
         &config.data_dir,
         Box::new(TokenFile::new(&config.data_dir)),
     )?);
+    let keeper = Arc::new(Keeper::open(&config.data_dir, picker)?);
     let key = new_token("");
     let code = Arc::new(Mutex::new(String::new()));
     let shown = code.clone();
@@ -84,6 +103,7 @@ fn serve(config: Config) -> Result<Inside, Box<dyn std::error::Error>> {
         Desktop {
             key: key.clone(),
             link: client.clone(),
+            notes: keeper.clone(),
         },
     )?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -101,6 +121,7 @@ fn serve(config: Config) -> Result<Inside, Box<dyn std::error::Error>> {
     });
     // Runs until the app exits.
     drop(client.run());
+    drop(keeper.run());
     Ok(Inside { origin, key, code })
 }
 
@@ -109,7 +130,7 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&config.data_dir)?;
     log_to(&config.data_dir);
     let web_data = config.data_dir.join("webview");
-    let inside = serve(config);
+    let inside = serve(config, folder_dialog(app.clone()));
     if let Err(error) = &inside {
         tracing::error!(%error, "cannot start");
     }

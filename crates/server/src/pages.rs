@@ -15,6 +15,7 @@ use todo_hub_store::{Device, List, Task, User};
 
 use crate::actions::{EditValues, local_path};
 use crate::auth::Session;
+use crate::notes::{self, Item};
 use crate::{App, Failure, LinkStatus, date_in, time_zone, today};
 
 /// Ticked to-dos shown under a list, at most.
@@ -25,26 +26,29 @@ const DONE_READ: u32 = 500;
 const EARLIER_SHOWN: usize = 30;
 
 /// What every signed-in page needs.
-struct View {
+pub struct View {
     lists: Vec<List>,
     open: Vec<Task>,
     done: Vec<Task>,
-    zone: TimeZone,
-    today: Date,
+    pub zone: TimeZone,
+    pub today: Date,
     theme: String,
     /// The path of the page, where its forms come back to.
-    path: String,
+    pub path: String,
+    pub vault: Vec<Item>,
     /// In the app: what the sidebar says about sync.
     sync: Option<String>,
 }
 
 impl View {
-    fn load(app: &App, path: impl Into<String>) -> anyhow::Result<Self> {
+    pub fn load(app: &App, path: impl Into<String>) -> anyhow::Result<Self> {
         // Before the lock: the app's answer may read the database itself.
         let status = app.desktop.as_ref().map(|desktop| desktop.link.status());
+        let vault = notes::load(app)?;
         let store = app.store();
         let zone = time_zone(&store)?;
         Ok(Self {
+            vault,
             lists: store.lists()?,
             sync: status.and_then(|status| status.line(&zone)),
             open: store.open_tasks()?,
@@ -65,7 +69,7 @@ impl View {
 }
 
 /// Keeps a path segment a path segment.
-fn segment(text: &str) -> String {
+pub fn segment(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => char::from(b).to_string(),
@@ -112,12 +116,17 @@ fn nav_link(path: &str, current: &str, name: &str, count: usize) -> Html {
     }
 }
 
-fn shell(view: &View, title: &str, main: Html) -> Html {
+pub fn shell(view: &View, title: &str, main: Html) -> Html {
     let due = view
         .open
         .iter()
         .filter(|t| t.data.due_date.is_some_and(|d| d <= view.today))
-        .count();
+        .count()
+        + view
+            .vault
+            .iter()
+            .filter(|i| i.open() && i.task.meta.due.is_some_and(|d| d <= view.today))
+            .count();
     let count = |id: Option<&str>| {
         view.open
             .iter()
@@ -136,6 +145,7 @@ fn shell(view: &View, title: &str, main: Html) -> Html {
                         (nav_link("/", path, "Today", due))
                         (nav_link("/upcoming", path, "Upcoming", 0))
                         (nav_link("/lists", path, "Lists", 0))
+                        (nav_link("/vault", path, "Vault", view.vault.iter().filter(|i| i.open()).count()))
                         (nav_link("/settings", path, "Settings", 0))
                     }
                     @if !view.lists.is_empty() {
@@ -217,14 +227,42 @@ fn panel(view: &View, tasks: &[&Task], show_list: bool) -> Html {
 }
 
 fn done_group(view: &View, title: &str, tasks: &[&Task], show_list: bool) -> Html {
+    done_with_vault(view, title, tasks, &[], show_list)
+}
+
+fn done_with_vault(
+    view: &View,
+    title: &str,
+    tasks: &[&Task],
+    vault: &[&Item],
+    show_list: bool,
+) -> Html {
     html! {
-        @if !tasks.is_empty() {
+        @if !tasks.is_empty() || !vault.is_empty() {
             details.group {
-                summary { (title) " " span.muted { (tasks.len()) } }
-                (panel(view, tasks, show_list))
+                summary { (title) " " span.muted { (tasks.len() + vault.len()) } }
+                (mixed(view, tasks, vault, show_list))
             }
         }
     }
+}
+
+/// Own to-dos and vault tasks in one list.
+fn mixed(view: &View, tasks: &[&Task], vault: &[&Item], show_list: bool) -> Html {
+    html! {
+        ul.panel {
+            @for task in tasks { (row(view, task, show_list)) }
+            @for item in vault { (notes::row(view, item, true)) }
+        }
+    }
+}
+
+/// The dated or starred vault tasks whose date fits.
+fn vault_on(view: &View, fits: impl Fn(Option<Date>) -> bool) -> Vec<&Item> {
+    view.vault
+        .iter()
+        .filter(|i| i.open() && i.flagged() && fits(i.task.meta.due))
+        .collect()
 }
 
 pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
@@ -245,22 +283,35 @@ pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
         .iter()
         .filter(|t| t.done_at.is_some_and(|at| date_in(&view.zone, at) == day))
         .collect();
+    let late = vault_on(&view, |due| due.is_some_and(|d| d < day));
+    // Starred without a date counts as today.
+    let now = vault_on(&view, |due| due.is_none_or(|d| d == day));
+    let ticked: Vec<&Item> = view
+        .vault
+        .iter()
+        .filter(|i| !i.open() && i.flagged())
+        .filter(|i| {
+            i.task
+                .done_at
+                .is_some_and(|at| date_in(&view.zone, at) == day)
+        })
+        .collect();
     let main = html! {
         div.top { h1 { "Today" } span.muted { (long_day_words(day)) } }
         (quick_form(&view, None, true))
         p.hint { (HINT) }
-        @if !overdue.is_empty() {
-            h2.late { "Overdue " span { (overdue.len()) } }
-            (panel(&view, &overdue, true))
+        @if !overdue.is_empty() || !late.is_empty() {
+            h2.late { "Overdue " span { (overdue.len() + late.len()) } }
+            (mixed(&view, &overdue, &late, true))
         }
-        @if !todo.is_empty() {
-            h2 { "To do " span { (todo.len()) } }
-            (panel(&view, &todo, true))
+        @if !todo.is_empty() || !now.is_empty() {
+            h2 { "To do " span { (todo.len() + now.len()) } }
+            (mixed(&view, &todo, &now, true))
         }
-        @if overdue.is_empty() && todo.is_empty() {
+        @if overdue.is_empty() && todo.is_empty() && late.is_empty() && now.is_empty() {
             p.empty { "Nothing due. To-dos for today and late ones show up here; add one above." }
         }
-        (done_group(&view, "Done today", &done, true))
+        (done_with_vault(&view, "Done today", &done, &ticked, true))
     };
     Ok(shell(&view, "Today", main))
 }
@@ -268,15 +319,24 @@ pub async fn today_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
 pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure> {
     let view = View::load(&app, "/upcoming")?;
     let mut days: Vec<(Date, Vec<&Task>)> = Vec::new();
-    // Already in date order.
-    for task in &view.open {
-        let Some(day) = task.data.due_date.filter(|d| *d > view.today) else {
-            continue;
-        };
-        match days.last_mut() {
-            Some((last, tasks)) if *last == day => tasks.push(task),
-            _ => days.push((day, vec![task])),
-        }
+    let later = vault_on(&view, |due| due.is_some_and(|d| d > view.today));
+    let mut dates: Vec<Date> = view
+        .open
+        .iter()
+        .filter_map(|t| t.data.due_date)
+        .filter(|d| *d > view.today)
+        .chain(later.iter().filter_map(|i| i.task.meta.due))
+        .collect();
+    dates.sort();
+    dates.dedup();
+    for day in dates {
+        // Already in date order.
+        let tasks = view
+            .open
+            .iter()
+            .filter(|t| t.data.due_date == Some(day))
+            .collect();
+        days.push((day, tasks));
     }
     let main = html! {
         div.top { h1 { "Upcoming" } }
@@ -288,7 +348,7 @@ pub async fn upcoming_page(State(app): State<Arc<App>>) -> Result<Html, Failure>
                     " " span { (day.strftime("%-d %B").to_string()) }
                 }
             }
-            (panel(&view, tasks, true))
+            (mixed(&view, tasks, &later.iter().copied().filter(|i| i.task.meta.due == Some(*day)).collect::<Vec<_>>(), true))
         }
         @if days.is_empty() {
             p.empty { "To-dos with a later date show up here." }
@@ -370,12 +430,17 @@ pub async fn tag_page(
     let tagged = |task: &&Task| task.data.tags.iter().any(|t| t.to_lowercase() == wanted);
     let open: Vec<&Task> = view.open.iter().filter(tagged).collect();
     let done: Vec<&Task> = view.done.iter().filter(tagged).take(DONE_SHOWN).collect();
+    let noted: Vec<&Item> = view
+        .vault
+        .iter()
+        .filter(|i| i.open() && i.task.meta.tags.iter().any(|t| t.to_lowercase() == wanted))
+        .collect();
     let main = html! {
         div.top { h1 { "Tag: " (tag) } }
-        @if open.is_empty() {
+        @if open.is_empty() && noted.is_empty() {
             p.empty { "No open to-dos with this tag." }
         } @else {
-            (panel(&view, &open, true))
+            (mixed(&view, &open, &noted, true))
         }
         (done_group(&view, "Done", &done, true))
     };
@@ -525,8 +590,13 @@ pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failu
     let status = app.desktop.as_ref().map(|desktop| desktop.link.status());
     let store = app.store();
     let zone = time_zone(&store)?;
+    // The app's own look at the vault changes pages too.
+    let noted = app
+        .desktop
+        .as_ref()
+        .map_or(0, |desktop| desktop.notes.status().revision);
     Ok(Json(Version {
-        version: store.remote_version()?,
+        version: store.remote_version()? + noted,
         sync: status.and_then(|status| status.line(&zone)),
     }))
 }
@@ -575,6 +645,7 @@ pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> 
             Some(status) => (sync_part(&view, status)),
             None => (pc_part(&view, &devices, notice)),
         }
+        (notes::settings_part(app))
         h2 { "Dates and look" }
         form.panel.fields method="post" action="/settings" {
             label {

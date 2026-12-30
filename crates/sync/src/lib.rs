@@ -2,6 +2,7 @@
 //! it for as long as the app runs. See docs/sync.md.
 
 mod address;
+mod notes;
 #[cfg(windows)]
 mod token;
 
@@ -11,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use address::server_address;
+pub use notes::{Keeper, Keeping, Picker};
 use serde::{Deserialize, Serialize};
 use todo_hub_server::{DATABASE, Link, LinkStatus};
 use todo_hub_store::{Store, SyncAnswer};

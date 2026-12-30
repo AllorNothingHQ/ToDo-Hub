@@ -36,11 +36,11 @@ fn back(path: Option<&str>) -> Redirect {
 }
 
 /// Trimmed and cut to `limit` characters.
-fn cut(text: &str, limit: usize) -> String {
+pub fn cut(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
 }
 
-fn tags(words: impl IntoIterator<Item = String>) -> Vec<String> {
+pub fn tags(words: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     for word in words {
         let tag = cut(word.trim_start_matches(['#', '@']), NAME_LIMIT);

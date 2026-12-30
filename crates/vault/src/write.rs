@@ -57,6 +57,14 @@ pub fn fingerprint(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The fingerprint of a note as it is now.
+pub fn fingerprint_note(root: &Path, scope: &Scope, note: &str) -> Option<u64> {
+    let path = resolve(root, scope, note)?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    let content = read_note(&path, &metadata).ok()?;
+    Some(fingerprint(content.as_bytes()))
+}
+
 /// The new content, or what to answer instead. `old` is valid UTF-8.
 fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String, Outcome> {
     let found = find(note, old);

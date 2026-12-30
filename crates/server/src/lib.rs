@@ -4,9 +4,10 @@ mod actions;
 mod api;
 mod auth;
 mod desktop;
+mod notes;
 mod pages;
 
-pub use desktop::{Desktop, Link, LinkStatus, WINDOW_COOKIE};
+pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, WINDOW_COOKIE};
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -254,6 +255,11 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/settings/password", post(auth::change_password))
         .route("/version", get(pages::version))
+        .route("/vault", get(notes::page))
+        .route("/vault/{id}", get(notes::task_page).post(notes::edit))
+        .route("/vault/{id}/done", post(notes::set_done))
+        .route("/vault/{id}/note", post(notes::add_note))
+        .route("/vault/{id}/dismiss", post(notes::dismiss))
         .route_layer(from_fn_with_state(app.clone(), auth::require_user));
     // A server has PCs to manage; the app has a server to connect to.
     let signed_in = if app.desktop.is_some() {
@@ -261,6 +267,9 @@ pub fn router(app: Arc<App>) -> Router {
             Router::new()
                 .route("/settings/sync", post(actions::connect))
                 .route("/settings/sync/disconnect", post(actions::disconnect))
+                .route("/settings/vault", post(notes::save_settings))
+                .route("/settings/vault/folder", post(notes::choose_folder))
+                .route("/settings/vault/forget", post(notes::forget))
                 .route_layer(from_fn_with_state(app.clone(), auth::require_user)),
         )
     } else {

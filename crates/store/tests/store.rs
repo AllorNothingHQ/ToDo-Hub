@@ -206,3 +206,36 @@ fn a_session_starts_only_for_the_password_that_was_checked() {
     assert!(!store.replace_password(&user.id, "old", "stale").unwrap());
     assert!(store.add_session("now", &user.id, "new", i64::MAX).unwrap());
 }
+
+/// A database of the version before the vault, with an own to-do and vault records it could not
+/// show, opens with nothing lost.
+#[test]
+fn a_database_from_before_the_vault_opens_without_loss() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("old.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../migrations/0001.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../migrations/0002.sql"))
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO tasks (id, title, notes) VALUES ('t1', 'kept', 'and its notes');
+         INSERT INTO changes (entity, entity_id, field, value, at, device)
+         VALUES ('tasks', 't1', 'title', '\"kept\"', 1, 'd'),
+                ('vault_tasks', 'v1', 'note', '\"A.md\"', 2, 'pc'),
+                ('vault_tasks', 'v1', 'state', '\"open\"', 2, 'pc'),
+                ('vault_tasks', 'v1', 'text', '\"from the pc\"', 2, 'pc');
+         PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = Store::open(&path).unwrap();
+    let task = store.task("t1").unwrap().unwrap();
+    assert_eq!(task.data.title, "kept");
+    assert_eq!(task.data.notes, "and its notes");
+    assert_eq!(store.history("t1", "title").unwrap().len(), 1);
+    let vault = store.vault_tasks().unwrap();
+    assert_eq!(vault.len(), 1);
+    assert_eq!(vault[0].text, "from the pc");
+}

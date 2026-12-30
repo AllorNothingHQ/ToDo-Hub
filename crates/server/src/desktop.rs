@@ -62,11 +62,38 @@ impl LinkStatus {
     }
 }
 
+/// The app's vault, as the screens use it. Only the app has one.
+pub trait Notes: Send + Sync {
+    fn status(&self) -> NotesStatus;
+    /// Asks the person for the vault folder. Blocks. The error is for the person to read.
+    fn choose_folder(&self) -> Result<(), String>;
+    /// Which folders are read, one per line, and whether notes may be changed.
+    fn save(&self, include: &str, exclude: &str, writing: bool) -> Result<(), String>;
+    /// Stops reading the vault.
+    fn forget(&self) -> Result<(), String>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NotesStatus {
+    pub folder: Option<String>,
+    pub include: String,
+    pub exclude: String,
+    pub writing: bool,
+    /// How many notes the last look read.
+    pub notes: usize,
+    /// Notes it could not read, each with why.
+    pub unread: Vec<(String, String)>,
+    pub problem: Option<String>,
+    /// Grows when what the screens show of the vault has changed.
+    pub revision: i64,
+}
+
 /// How the app runs the server.
 pub struct Desktop {
     /// Random for each run. Every request has to carry it in [`WINDOW_COOKIE`].
     pub key: String,
     pub link: Arc<dyn Link>,
+    pub notes: Arc<dyn Notes>,
 }
 
 /// In the app, refuses every request that does not carry the window key.

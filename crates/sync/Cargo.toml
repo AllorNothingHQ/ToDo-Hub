@@ -16,6 +16,8 @@ jiff = "0.2"
 serde = { version = "1", features = ["derive"] }
 todo-hub-server = { path = "../server" }
 todo-hub-store = { path = "../store" }
+todo-hub-vault = { path = "../vault" }
+uuid = { version = "1", features = ["v7"] }
 tracing = "0.1"
 ureq = { version = "3.4", default-features = false, features = ["json", "rustls"] }
 
@@ -23,6 +25,7 @@ ureq = { version = "3.4", default-features = false, features = ["json", "rustls"
 windows-dpapi = "0.2"
 
 [dev-dependencies]
+rusqlite = { version = "0.40", features = ["bundled"] }
 axum = "0.8"
 tempfile = "3"
 todo-hub-core = { path = "../core" }
