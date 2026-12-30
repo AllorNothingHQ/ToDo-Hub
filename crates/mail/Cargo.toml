@@ -1,0 +1,39 @@
+[package]
+name = "todo-hub-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The fake IMAP server and a way to point the client at it. Never part of a released build.
+test-server = []
+
+[dependencies]
+data-encoding = "2.6"
+html5ever = "0.40"
+jiff = { version = "0.2", features = ["serde"] }
+mail-parser = "1.1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+todo-hub-calendars = { path = "../calendars" }
+uuid = { version = "1", features = ["v5"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+serde_json = "1"
+jiff = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+todo-hub-mail = { path = ".", features = ["test-server"] }
+
+[[example]]
+name = "fake-imap"
+path = "examples/fake_imap.rs"
+required-features = ["test-server"]

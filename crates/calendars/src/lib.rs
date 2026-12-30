@@ -16,5 +16,5 @@ mod zones;
 pub use dav::{Client, Error};
 pub use expand::{Occurrence, occurrences};
 pub use fetch::{Event, Fetched, Found, Known, MAX_CALENDARS, Read, fetch, look};
-pub use ics::{Instance, Record, When, parse, safe_link};
+pub use ics::{Change, Instance, Invitation, Record, When, invitations, parse, safe_link};
 pub use rules::Rules;
