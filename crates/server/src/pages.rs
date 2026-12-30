@@ -5,22 +5,24 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Json, Response};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use maud::{DOCTYPE, Html, html};
 use serde::Deserialize;
 use todo_hub_core::{Priority, Unit, due_words, long_day_words, short_day_words};
-use todo_hub_store::{List, Task, User};
+use todo_hub_store::{Device, List, Task, User};
 
-use crate::actions::local_path;
+use crate::actions::{EditValues, local_path};
 use crate::auth::Session;
-use crate::{App, Failure, date_in, time_zone, today};
+use crate::{App, Failure, LinkStatus, date_in, time_zone, today};
 
 /// Ticked to-dos shown under a list, at most.
 const DONE_SHOWN: usize = 30;
 /// Ticked to-dos read from the database.
 const DONE_READ: u32 = 500;
+/// Earlier values shown on the edit page, at most.
+const EARLIER_SHOWN: usize = 30;
 
 /// What every signed-in page needs.
 struct View {
@@ -32,14 +34,19 @@ struct View {
     theme: String,
     /// The path of the page, where its forms come back to.
     path: String,
+    /// In the app: what the sidebar says about sync.
+    sync: Option<String>,
 }
 
 impl View {
     fn load(app: &App, path: impl Into<String>) -> anyhow::Result<Self> {
+        // Before the lock: the app's answer may read the database itself.
+        let status = app.desktop.as_ref().map(|desktop| desktop.link.status());
         let store = app.store();
         let zone = time_zone(&store)?;
         Ok(Self {
             lists: store.lists()?,
+            sync: status.and_then(|status| status.line(&zone)),
             open: store.open_tasks()?,
             done: store.done_tasks(DONE_READ)?,
             today: today(&zone),
@@ -139,6 +146,7 @@ fn shell(view: &View, title: &str, main: Html) -> Html {
                             }
                         }
                     }
+                    @if let Some(line) = &view.sync { p.sync role="status" { (line) } }
                 }
                 main { (main) }
             }
@@ -392,22 +400,25 @@ pub async fn task_page(
     // Checked again when the form is sent.
     let back = local_path(query.back.as_deref());
     let unit = data.repeat.map(|r| r.unit);
+    let values = EditValues::of(data);
+    let earlier = earlier_values(&app, &view, &id, &values)?;
     let main = html! {
         div.top { h1 { "Edit to-do" } }
         form.panel.fields method="post" action={ "/tasks/" (task.id) } {
             input type="hidden" name="back" value=(back);
-            label { span { "Title" } input name="title" value=(data.title) required maxlength="500"; }
-            label { span { "Notes" } textarea name="notes" rows="5" { (data.notes) } }
+            input type="hidden" name="was" value=(serde_json::to_string(&values)?);
+            label { span { "Title" } input name="title" value=(values.title) required maxlength="500"; }
+            label { span { "Notes" } textarea name="notes" rows="5" { (values.notes) } }
             label {
                 span { "List" }
                 select name="list" {
                     option value="" { "Inbox" }
                     @for list in &view.lists {
-                        option value=(list.id) selected[data.list_id.as_deref() == Some(&list.id)] { (list.name) }
+                        option value=(list.id) selected[values.list == list.id] { (list.name) }
                     }
                 }
             }
-            label { span { "Tags" } input name="tags" value=(data.tags.join(", ")); }
+            label { span { "Tags" } input name="tags" value=(values.tags); }
             label {
                 span { "Priority" }
                 select name="priority" {
@@ -419,11 +430,11 @@ pub async fn task_page(
                 }
             }
             div.pair {
-                label { span { "Date" } input type="date" name="date" value=[data.due_date.map(|d| d.to_string())]; }
-                label { span { "Time" } input type="time" name="time" value=[data.due_time.map(|t| t.strftime("%H:%M").to_string())]; }
+                label { span { "Date" } input type="date" name="date" value=(values.date); }
+                label { span { "Time" } input type="time" name="time" value=(values.time); }
             }
             div.pair {
-                label { span { "Repeat every" } input type="number" name="every" min="1" max="999" value=(data.repeat.map_or(1, |r| r.every)); }
+                label { span { "Repeat every" } input type="number" name="every" min="1" max="999" value=(values.every); }
                 label {
                     span { "Unit" }
                     select name="unit" {
@@ -436,12 +447,88 @@ pub async fn task_page(
             }
             div.buttons { button { "Save" } a.button.quiet href=(back) { "Cancel" } }
         }
+        @if !earlier.is_empty() {
+            details.group {
+                summary { "Earlier values " span.muted { (earlier.len()) } }
+                ul.panel {
+                    @for (field, value, when) in &earlier {
+                        li.row { div.body { div.was { (value) } div.meta { span { (field) } span { (when) } } } }
+                    }
+                }
+            }
+        }
         form.apart method="post" action={ "/tasks/" (task.id) "/delete" } data-confirm="Delete this to-do?" {
             input type="hidden" name="back" value=(back);
             button.quiet.danger { "Delete to-do" }
         }
     };
     Ok(shell(&view, "Edit to-do", main).into_response())
+}
+
+/// What the title, notes, date and time were before, the latest first: the field, the value and
+/// when it was set.
+fn earlier_values(
+    app: &App,
+    view: &View,
+    id: &str,
+    now: &EditValues,
+) -> anyhow::Result<Vec<(&'static str, String, String)>> {
+    let store = app.store();
+    let mut earlier = Vec::new();
+    for (field, name, current) in [
+        ("title", "Title", &now.title),
+        ("notes", "Notes", &now.notes),
+        ("due_date", "Date", &now.date),
+        ("due_time", "Time", &now.time),
+    ] {
+        for change in store.history(id, field)? {
+            let value: Option<String> = serde_json::from_str(&change.value).unwrap_or_default();
+            let Some(mut value) = value.filter(|value| !value.is_empty()) else {
+                continue;
+            };
+            if field == "due_time" {
+                value.truncate(5);
+            }
+            if value != *current {
+                earlier.push((change.at, name, value));
+            }
+        }
+    }
+    earlier.sort_by_key(|change| std::cmp::Reverse(change.0));
+    Ok(earlier
+        .into_iter()
+        .take(EARLIER_SHOWN)
+        .map(|(at, name, value)| (name, value, moment(&view.zone, at, view.today)))
+        .collect())
+}
+
+/// "Today 10:42", or the date before it.
+pub fn moment(zone: &TimeZone, milliseconds: i64, today: Date) -> String {
+    let when = jiff::Timestamp::from_millisecond(milliseconds)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned(zone.clone());
+    format!(
+        "{} {}",
+        short_day_words(when.date(), today),
+        when.strftime("%H:%M")
+    )
+}
+
+/// Asked by the page's script, to reload when something arrives from elsewhere.
+#[derive(serde::Serialize)]
+pub struct Version {
+    version: i64,
+    sync: Option<String>,
+}
+
+pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failure> {
+    let status = app.desktop.as_ref().map(|desktop| desktop.link.status());
+    let store = app.store();
+    let zone = time_zone(&store)?;
+    Ok(Json(Version {
+        version: store.remote_version()?,
+        sync: status.and_then(|status| status.line(&zone)),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -454,18 +541,36 @@ pub async fn settings_page(
     Extension(session): Extension<Session>,
     Query(query): Query<SettingsQuery>,
 ) -> Result<Html, Failure> {
-    let message = (query.saved.as_deref() == Some("password"))
-        .then_some("Password changed. Other devices have to sign in again.");
-    Ok(settings(&app, &session.user, message)?)
+    let notice = if query.saved.as_deref() == Some("password") {
+        Notice::Text("Password changed. Other devices have to sign in again.")
+    } else {
+        Notice::None
+    };
+    Ok(settings(&app, &session.user, notice)?)
 }
 
-pub fn settings(app: &App, user: &User, message: Option<&str>) -> anyhow::Result<Html> {
+/// What Settings has to say on top of itself.
+#[derive(Clone, Copy)]
+pub enum Notice<'a> {
+    None,
+    Text(&'a str),
+    /// A new pairing code, shown this once.
+    Code(&'a str),
+}
+
+pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> {
+    let status = app.desktop.as_ref().map(|desktop| desktop.link.status());
+    let devices = app.store().devices()?;
     let view = View::load(app, "/settings")?;
     let zone = app.store().setting("timezone")?.unwrap_or_default();
     let system = TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
     let main = html! {
         div.top { h1 { "Settings" } }
-        @if let Some(message) = message { p.message role="status" { (message) } }
+        @if let Notice::Text(message) = notice { p.message role="status" { (message) } }
+        @match &status {
+            Some(status) => (sync_part(&view, status)),
+            None => (pc_part(&view, &devices, notice)),
+        }
         h2 { "Dates and look" }
         form.panel.fields method="post" action="/settings" {
             label {
@@ -494,9 +599,81 @@ pub fn settings(app: &App, user: &User, message: Option<&str>) -> anyhow::Result
             label { span { "New password again" } input type="password" name="repeat" required minlength="12" autocomplete="new-password"; }
             div.buttons { button { "Change password" } }
         }
-        form.apart method="post" action="/logout" { button.quiet { "Sign out" } }
+        @if app.desktop.is_none() {
+            form.apart method="post" action="/logout" { button.quiet { "Sign out" } }
+        }
     };
     Ok(shell(&view, "Settings", main))
+}
+
+/// On a server: the PCs that may sync with it.
+fn pc_part(view: &View, devices: &[Device], notice: Notice) -> Html {
+    html! {
+        h2 { "PCs" }
+        @if let Notice::Code(code) = notice {
+            div.message role="status" {
+                p { "In ToDo-Hub on the PC, open Settings, enter this server's address and this code. It works once, for ten minutes." }
+                code class="code" { (code) }
+            }
+        }
+        @if devices.is_empty() {
+            p.muted { "No PC is connected. The Windows app keeps its to-dos in step with this server." }
+        } @else {
+            ul.panel {
+                @for device in devices {
+                    li.row {
+                        div.body {
+                            div.title { (device.name) }
+                            div.meta {
+                                span {
+                                    @match device.last_used_at {
+                                        Some(at) => { "Last seen " (moment(&view.zone, at, view.today)) },
+                                        None => { "Not seen yet" },
+                                    }
+                                }
+                            }
+                        }
+                        form method="post" action={ "/settings/pcs/" (device.id) "/remove" }
+                            data-confirm="Remove this PC? It stops syncing until you connect it again." {
+                            button.quiet.danger { "Remove" }
+                        }
+                    }
+                }
+            }
+        }
+        form.apart method="post" action="/settings/pcs" { button.quiet { "Add a PC" } }
+    }
+}
+
+/// In the app: the server it syncs with.
+fn sync_part(view: &View, status: &LinkStatus) -> Html {
+    html! {
+        h2 { "Sync" }
+        @match &status.server {
+            Some(server) => {
+                div.panel.fields {
+                    div { div.muted { "Server" } div { (server) } }
+                    @if let Some(line) = status.line(&view.zone) { div { div.muted { "State" } div { (line) } } }
+                    @if status.clock_differs() {
+                        p.message.bad { "The clock of this computer and the server's differ by more than five minutes. Check both clocks." }
+                    }
+                    form method="post" action="/settings/sync/disconnect"
+                        data-confirm="Disconnect? Your to-dos stay on this computer." {
+                        button.quiet.danger { "Disconnect" }
+                    }
+                }
+            },
+            None => {
+                form.panel.fields method="post" action="/settings/sync" {
+                    p.muted { "Keep this computer and your ToDo-Hub server in step. On the server, open Settings and choose Add a PC." }
+                    label { span { "Server address" } input name="address" required placeholder="http://my-server.local:20190" autocomplete="off"; }
+                    label { span { "Code from the server" } input name="code" required autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX"; }
+                    label { span { "Name of this computer" } input name="name" required maxlength="100" value=(status.name); }
+                    div.buttons { button { "Connect" } }
+                }
+            },
+        }
+    }
 }
 
 fn door(title: &str, error: Option<&str>, form: Html) -> Html {

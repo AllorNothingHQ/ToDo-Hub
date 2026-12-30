@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use todo_hub_server::{App, Config};
+use todo_hub_server::{App, Config, Desktop};
 use tower::ServiceExt;
 
 pub const HOST: &str = "todo.test:20190";
@@ -41,6 +41,10 @@ pub struct Site {
 
 impl Site {
     pub fn new() -> Self {
+        Self::open(None)
+    }
+
+    pub fn open(desktop: Option<Desktop>) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let codes = Arc::new(Mutex::new(Vec::new()));
         let seen = codes.clone();
@@ -49,9 +53,11 @@ impl Site {
             auth_username: "sample".into(),
             ..Config::default()
         };
-        let app = App::open(config, move |code| {
-            seen.lock().unwrap().push(code.to_owned())
-        })
+        let announce = move |code: &str| seen.lock().unwrap().push(code.to_owned());
+        let app = match desktop {
+            Some(desktop) => App::open_desktop(config, announce, desktop),
+            None => App::open(config, announce),
+        }
         .unwrap();
         Self {
             router: todo_hub_server::router(app.clone()),

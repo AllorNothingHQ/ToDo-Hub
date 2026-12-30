@@ -16,9 +16,11 @@ path = "src/main.rs"
 
 [dependencies]
 aon-signin = { path = "../aon-signin" }
+getrandom = "0.4"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 maud = { version = "0.28", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 todo-hub-core = { path = "../core" }
 todo-hub-store = { path = "../store" }
 anyhow = "1"

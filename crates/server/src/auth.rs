@@ -4,8 +4,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use aon_signin::{
-    RequestInfo, SESSION_MAX_AGE, SetupRefused, check_policy, hash_password, hash_token, limit_key,
-    new_token, read_cookie, session_cookie, verify, verify_dummy,
+    RequestInfo, SESSION_MAX_AGE, SetupRefused, check_policy, hash_password, hash_token,
+    is_machine, limit_key, new_token, read_cookie, session_cookie, verify, verify_dummy,
 };
 use axum::Extension;
 use axum::extract::{ConnectInfo, Form, Request, State};
@@ -39,9 +39,11 @@ macro_rules! or_give_back {
 /// What the guard learned about the request.
 #[derive(Clone)]
 pub struct Visitor {
-    client: String,
+    pub client: String,
     local: bool,
     https: bool,
+    /// The request comes from this computer (S-NET-7).
+    machine: bool,
 }
 
 /// The signed-in account and the hash of its session.
@@ -88,6 +90,7 @@ pub async fn guard(
         client: client.address,
         local: client.local,
         https: app.proxies.is_https(&info),
+        machine: is_machine(&info),
     };
     parts.extensions.insert(visitor);
     app.ensure_setup_code()?;
@@ -103,6 +106,22 @@ fn session_of(app: &App, headers: &HeaderMap) -> anyhow::Result<Option<Session>>
     Ok(user.map(|user| Session { user, token_hash }))
 }
 
+/// The app's own window is signed in once the account is claimed. Only requests with the window
+/// key get this far in the app (see `desktop`), and they must come from this computer.
+fn window_session(app: &App, request: &Request) -> anyhow::Result<Option<Session>> {
+    let visitor = request.extensions().get::<Visitor>();
+    if app.desktop.is_none() || !visitor.is_some_and(|visitor| visitor.machine) {
+        return Ok(None);
+    }
+    let user = app.store().first_account(&app.auth_username)?;
+    Ok(user
+        .filter(|user| !user.password_hash.is_empty())
+        .map(|user| Session {
+            user,
+            token_hash: String::new(),
+        }))
+}
+
 pub async fn require_user(
     State(app): State<Arc<App>>,
     mut request: Request,
@@ -111,8 +130,12 @@ pub async fn require_user(
     if app.ensure_setup_code()? {
         return Ok(Redirect::to("/setup").into_response());
     }
-    let Some(session) = session_of(&app, request.headers())? else {
-        return Ok(Redirect::to("/login").into_response());
+    let session = match window_session(&app, &request)? {
+        Some(session) => session,
+        None => match session_of(&app, request.headers())? {
+            Some(session) => session,
+            None => return Ok(Redirect::to("/login").into_response()),
+        },
     };
     request.extensions_mut().insert(session);
     Ok(next.run(request).await)
@@ -242,6 +265,10 @@ pub async fn login_page(State(app): State<Arc<App>>) -> Result<Response, Failure
     if app.ensure_setup_code()? {
         return Ok(Redirect::to("/setup").into_response());
     }
+    // The app's window needs no password.
+    if app.desktop.is_some() {
+        return Ok(Redirect::to("/").into_response());
+    }
     Ok(pages::login(None).into_response())
 }
 
@@ -340,7 +367,11 @@ pub async fn change_password(
     let user = &session.user;
     let client = &visitor.client;
     let refuse = |status: StatusCode, message: &str| {
-        Ok((status, pages::settings(&app, user, Some(message))?).into_response())
+        Ok((
+            status,
+            pages::settings(&app, user, pages::Notice::Text(message))?,
+        )
+            .into_response())
     };
     let key = limit_key(client, &user.username);
     let Some(attempt) = app.limiter.attempt(&key) else {

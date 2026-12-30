@@ -50,6 +50,11 @@ impl Store {
         Ok(self.db.query_row(&sql, [preferred], read).optional()?)
     }
 
+    /// The first account, claimed or not.
+    pub fn first_account(&self, preferred: &str) -> Result<Option<User>> {
+        self.first_user(preferred)
+    }
+
     /// The first account, while it has no password.
     pub fn unclaimed_user(&self, preferred: &str) -> Result<Option<User>> {
         Ok(self

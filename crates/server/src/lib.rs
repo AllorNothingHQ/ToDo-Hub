@@ -1,8 +1,12 @@
 //! The ToDo-Hub web server.
 
 mod actions;
+mod api;
 mod auth;
+mod desktop;
 mod pages;
+
+pub use desktop::{Desktop, Link, LinkStatus, WINDOW_COOKIE};
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -77,6 +81,9 @@ pub struct App {
     cors_origins: Vec<String>,
     auth_username: String,
     hashing: Arc<Semaphore>,
+    pairing: Mutex<api::Pairing>,
+    /// Set when this server is the inside of the Windows app.
+    desktop: Option<Desktop>,
 }
 
 impl App {
@@ -85,6 +92,23 @@ impl App {
     pub fn open(
         config: Config,
         announce: impl Fn(&str) + Send + Sync + 'static,
+    ) -> anyhow::Result<Arc<Self>> {
+        Self::build(config, announce, None)
+    }
+
+    /// The server inside the Windows app: it answers only its own window. Listen on 127.0.0.1.
+    pub fn open_desktop(
+        config: Config,
+        announce: impl Fn(&str) + Send + Sync + 'static,
+        desktop: Desktop,
+    ) -> anyhow::Result<Arc<Self>> {
+        Self::build(config, announce, Some(desktop))
+    }
+
+    fn build(
+        config: Config,
+        announce: impl Fn(&str) + Send + Sync + 'static,
+        desktop: Option<Desktop>,
     ) -> anyhow::Result<Arc<Self>> {
         let store = open_store(&config.data_dir)?;
         store.ensure_first_user(&config.auth_username)?;
@@ -106,6 +130,8 @@ impl App {
             cors_origins,
             auth_username: config.auth_username,
             hashing: Arc::new(Semaphore::new(HASHES_AT_ONCE)),
+            pairing: Mutex::default(),
+            desktop,
         });
         app.ensure_setup_code()?;
         Ok(app)
@@ -226,7 +252,29 @@ pub fn router(app: Arc<App>) -> Router {
             get(pages::settings_page).post(actions::save_settings),
         )
         .route("/settings/password", post(auth::change_password))
+        .route("/version", get(pages::version))
         .route_layer(from_fn_with_state(app.clone(), auth::require_user));
+    // A server has PCs to manage; the app has a server to connect to.
+    let signed_in = if app.desktop.is_some() {
+        signed_in.merge(
+            Router::new()
+                .route("/settings/sync", post(actions::connect))
+                .route("/settings/sync/disconnect", post(actions::disconnect))
+                .route_layer(from_fn_with_state(app.clone(), auth::require_user)),
+        )
+    } else {
+        signed_in.merge(
+            Router::new()
+                .route("/settings/pcs", post(actions::add_pc))
+                .route("/settings/pcs/{id}/remove", post(actions::remove_pc))
+                .route_layer(from_fn_with_state(app.clone(), auth::require_user)),
+        )
+    };
+    let api = if app.desktop.is_some() {
+        Router::new()
+    } else {
+        api::router(app.clone())
+    };
 
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -248,7 +296,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/logout", post(auth::sign_out))
         .merge(signed_in)
         .layer(DefaultBodyLimit::max(256 * 1024))
+        .merge(api)
         .layer(from_fn_with_state(app.clone(), auth::guard))
+        .layer(from_fn_with_state(app.clone(), desktop::only_the_window))
         .layer(from_fn(auth::security_headers))
         .with_state(app)
 }
