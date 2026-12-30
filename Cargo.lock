@@ -4280,6 +4280,7 @@ dependencies = [
  "anyhow",
  "aon-signin",
  "axum",
+ "data-encoding",
  "getrandom 0.4.4",
  "http-body-util",
  "jiff",

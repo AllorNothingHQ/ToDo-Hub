@@ -253,3 +253,29 @@ fn text_links_and_bad_input() {
     ));
     assert!(endless.len() <= 1);
 }
+
+#[test]
+fn odd_rules_and_records_from_elsewhere_stay_harmless() {
+    for rule in [
+        "FREQ=YEARLY;INTERVAL=65535",
+        "FREQ=MONTHLY;BYSETPOS=-366;BYDAY=MO",
+        "FREQ=YEARLY;BYWEEKNO=53;BYDAY=SU;BYSETPOS=400",
+        "FREQ=WEEKLY;COUNT=4294967295;WKST=XX",
+        "FREQ=HOURLY;BYHOUR=1;BYMINUTE=1;BYSECOND=1;INTERVAL=65535",
+        "FREQ=DAILY;UNTIL=99999999T999999Z",
+        "FREQ=DAILY;BYMONTHDAY=-31;BYYEARDAY=-366;BYEASTER=1",
+    ] {
+        for start in ["19000101T000000Z", "22001231T235959Z"] {
+            let body = event(&format!("DTSTART:{start}\nRRULE:{rule}"));
+            assert!(month(&body).len() <= 31 * 24, "{rule}");
+        }
+    }
+    // What a connected server hands over was not read by this computer's parser.
+    let mut record = parse(&ics(&event("DTSTART;VALUE=DATE:20270105"))).unwrap();
+    let main = record.main.as_mut().unwrap();
+    main.length = i64::MAX;
+    main.link = Some("javascript:alert(1)".into());
+    record.rules = vec!["FREQ=DAILY".into(); 1000];
+    let found = occurrences(&record, date(2027, 1, 1), date(2027, 1, 31), &zone("UTC"));
+    assert!(found.len() <= 31 && found.iter().all(|o| o.link.is_none()));
+}

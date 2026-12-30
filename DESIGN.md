@@ -63,6 +63,9 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 - Month cells show up to three items, then "2 more". Today has a filled blue number.
 - Tasks have a small square outline, appointments a color bar.
 - On a phone the month shows dots, and the chosen day is listed below.
+- Above the calendar: the title, earlier, Today and later, and the Month, Week, Agenda switch. The day picked in the month is listed below it on every width.
+- The week is seven columns of full rows without an hour grid; two columns in a narrow window, one on a phone.
+- Accounts: one panel per account with its address, when it was fetched, a problem in words, and one row per calendar with a show box and a color by name. Adding is closed behind a button once there is an account.
 
 ## Forms and messages
 

@@ -126,8 +126,14 @@ fn wall_rule(rule: &str, zone: Option<&str>, all_day: bool, reader: &TimeZone) -
     known.then(|| parts.join(";"))
 }
 
-/// The wall-clock starts of one rule, oldest first, up to `end`.
+/// Like [`walk`]. A rule that trips a bug in the calculation gives nothing instead of taking the
+/// page with it.
 fn series(start: DateTime, rule: &str, end: Date) -> Vec<DateTime> {
+    std::panic::catch_unwind(|| walk(start, rule, end)).unwrap_or_default()
+}
+
+/// The wall-clock starts of one rule, oldest first, up to `end`.
+fn walk(start: DateTime, rule: &str, end: Date) -> Vec<DateTime> {
     let Some(start) = rrule::Tz::UTC
         .with_ymd_and_hms(
             i32::from(start.year()),

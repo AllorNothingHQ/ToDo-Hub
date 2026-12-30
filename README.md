@@ -2,7 +2,7 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos and the tasks in your Obsidian vault work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Calendars and email are not built yet.
+**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault and Apple calendars work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Google calendars and email are not built yet.
 
 ## The problem it solves
 
@@ -13,9 +13,10 @@ Tasks sit in notes, appointments sit in several calendars, and some appointments
 - [x] Your own to-dos: lists, tags, priorities, due dates, repeats and quick entry ("buy milk Monday")
 - [x] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
 - [x] Unfinished tasks from an Obsidian vault: tick them or add a line under them
-- [ ] Appointments from several Google and Apple calendars, read only
+- [x] Appointments from several Apple calendar accounts, read only
+- [ ] Appointments from Google calendars, read only
 - [ ] Appointments found in several Google and Apple mailboxes, read only
-- [ ] Month, week and agenda views
+- [x] Month, week and agenda views
 - [ ] A Windows desktop widget with the next 3 days
 
 Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder and open `index.html`. The design rules are in [DESIGN.md](DESIGN.md).
@@ -37,6 +38,20 @@ Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder a
 - Sync between the app and your server. Changes to different fields of one to-do both stay. For the same field the later change wins, and the older value stays under "Earlier values". Deleted to-dos stay deleted. How it works: [docs/sync.md](docs/sync.md).
 
 - Unfinished tasks from an Obsidian vault: search and filter them, give them a date, tags, a priority or a star, tick them, or add a note line under them.
+
+- Month, week and agenda views with due dates and appointments. Appointments also show on Today and Upcoming.
+
+## Apple calendars
+
+Open Accounts and choose "Add Apple account". It needs your Apple Account email and an **app-specific password**, not your Apple password: sign in at account.apple.com, open Sign-In and Security, then App-Specific Passwords, and make one. Changing your Apple password cancels it.
+
+- ToDo-Hub only reads. Nothing at Apple is added, changed or deleted.
+- You can add several accounts, choose which calendars show and give each a color.
+- It fetches every 15 minutes, and when you choose "Fetch now".
+- "Remove" deletes the password and the appointments in ToDo-Hub, also on connected PCs.
+- With a server, add accounts on the server: it fetches, and the Windows app gets the appointments with sync. Without one, the app fetches itself.
+
+Details and limits: [docs/calendars.md](docs/calendars.md).
 
 ## Your Obsidian vault
 
@@ -86,7 +101,7 @@ The app shows the same screens as the server. It runs them itself, reachable fro
 1. On the server, open Settings and choose "Add a PC" under PCs. It shows a pairing code that works once, for 10 minutes.
 2. In the app, open Settings and enter the server's address, the code and a name for this PC.
 
-After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync. The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
+After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync (with the server's calendars). The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
 
 Plain `http://` is accepted for addresses on your own network only. From anywhere else the address must be `https://`. Over plain HTTP, others on the same network could read what is sent, the token included.
 
@@ -122,7 +137,7 @@ The server itself speaks plain HTTP. Keep it on your home network, or put HTTPS 
 
 ## Back up
 
-Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it). After you restore an older copy on the server, connected PCs send it what it lost. A PC connected after that copy was made has to be connected again. A PC you removed after it can connect again with its old token, so remove it once more.
+Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it, `signin.key` among them). After you restore an older copy on the server, connected PCs send it what it lost. A PC connected after that copy was made has to be connected again. A PC you removed after it can connect again with its old token, so remove it once more.
 
 The file `sync.token` only works for the Windows account that made it. On another PC or account, connect again.
 

@@ -243,12 +243,13 @@ async fn the_log_never_has_the_password() {
     }
     let kept = Kept::default();
     let writer = kept.clone();
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_writer(move || writer.clone())
-            .finish(),
-    );
+    // For every thread, also the one that asks the calendar server, and for the `log` crate
+    // the HTTP client writes to.
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .try_init()
+        .expect("the only logger of this test run");
     let fake = fake();
     let site = site(&fake);
     let mut visitor = site.claimed().await;
@@ -256,5 +257,8 @@ async fn the_log_never_has_the_password() {
     fake.account(FIRST, "changed");
     visitor.post("/calendars/refresh", &[]).await;
     let log = String::from_utf8_lossy(&kept.0.lock().unwrap()).into_owned();
-    assert!(!log.contains(SECRET));
+    assert!(log.contains("not fetched"), "nothing was logged");
+    // Nor as the request header carries it.
+    let header = data_encoding::BASE64.encode(format!("{FIRST}:{SECRET}").as_bytes());
+    assert!(!log.contains(SECRET) && !log.contains(&header));
 }
