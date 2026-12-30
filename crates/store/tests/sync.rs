@@ -405,3 +405,13 @@ fn a_device_token_is_found_by_its_hash_until_it_is_removed() {
     server.remove_device(&devices[0].id).unwrap();
     assert!(!server.use_device("hash-1").unwrap());
 }
+
+#[test]
+fn resetting_the_password_shuts_every_pc_out() {
+    let server = Copy::new();
+    server.ensure_first_user("admin").unwrap();
+    server.add_device("Desk PC", "hash").unwrap();
+    server.unclaim("admin").unwrap();
+    assert!(server.devices().unwrap().is_empty());
+    assert!(!server.use_device("hash").unwrap());
+}

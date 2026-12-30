@@ -49,6 +49,14 @@ impl App {
         display_code(&code)
     }
 
+    /// A code made before the password changed connects nobody.
+    pub(crate) fn drop_pairing_code(&self) {
+        self.pairing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0 = None;
+    }
+
     /// `true` once, for the code that is waiting.
     fn use_pairing_code(&self, typed: &str) -> bool {
         let hash = hash_token(&normalize_code(typed));

@@ -89,7 +89,7 @@ impl Store {
         Ok(())
     }
 
-    /// Clears the first account's password and ends its sessions.
+    /// Clears the first account's password, ends its sessions and removes every connected PC.
     pub fn unclaim(&self, preferred: &str) -> Result<Option<String>> {
         let Some(user) = self.first_user(preferred)? else {
             return Ok(None);
@@ -100,6 +100,7 @@ impl Store {
             [&user.id],
         )?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
+        tx.execute("DELETE FROM devices", [])?;
         tx.commit()?;
         Ok(Some(user.username))
     }

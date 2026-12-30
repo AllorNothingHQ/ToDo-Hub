@@ -315,3 +315,24 @@ async fn the_app_connects_and_disconnects_under_settings() {
     visitor.post("/settings/sync/disconnect", &[]).await;
     assert!(!visitor.get("/settings").await.body.contains("Disconnect"));
 }
+
+#[tokio::test]
+async fn a_new_password_ends_a_waiting_pairing_code() {
+    let site = Site::new();
+    let mut owner = site.claimed().await;
+    let code = code_from(&mut owner).await;
+    let changed = owner
+        .post(
+            "/settings/password",
+            &[
+                ("current", common::PASSWORD),
+                ("password", "another long phrase"),
+                ("repeat", "another long phrase"),
+            ],
+        )
+        .await;
+    assert_eq!(changed.location(), "/settings?saved=password");
+    let mut pc = site.visitor();
+    let late = api(&mut pc, "/api/pair", None, &pair_body(&code)).await;
+    assert_eq!(late.status, StatusCode::UNAUTHORIZED);
+}

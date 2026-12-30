@@ -251,6 +251,7 @@ pub async fn claim(
         attempt,
         slowly(&app, move || hash_password(&password)).await
     );
+    app.drop_pairing_code();
     let saved = app.store().claim(&user.id, &hash);
     if !or_give_back!(attempt, saved) {
         attempt.give_back();
@@ -401,6 +402,7 @@ pub async fn change_password(
         store.set_password(&user.id, &hash)?;
         store.end_other_sessions(&user.id, &session.token_hash)?;
     }
+    app.drop_pairing_code();
     app.limiter.success(&key);
     tracing::info!(user = ?user.username, %client, "password changed");
     Ok(Redirect::to("/settings?saved=password").into_response())

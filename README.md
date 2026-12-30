@@ -2,7 +2,7 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos work in the web page: build it yourself to try it. Vault tasks, calendars, email, the Windows app and sync are not built yet.
+**Status: in development. No release yet.** Your own to-dos work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Vault tasks, calendars and email are not built yet.
 
 ## The problem it solves
 
@@ -11,7 +11,7 @@ Tasks sit in notes, appointments sit in several calendars, and some appointments
 ## Planned for the first release
 
 - [x] Your own to-dos: lists, tags, priorities, due dates, repeats and quick entry ("buy milk Monday")
-- [ ] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
+- [x] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
 - [ ] Unfinished tasks from an Obsidian vault: tick them or add a line under them
 - [ ] Appointments from several Google and Apple calendars, read only
 - [ ] Appointments found in several Google and Apple mailboxes, read only
@@ -33,6 +33,8 @@ Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder a
 - Ticking a repeating to-do makes the next one.
 - Light and dark, computer and phone width.
 - Sign-in with a password on every page.
+- A Windows app with its own window and a tray icon. It keeps its own database and works fully without a server. Closing the window leaves it in the tray.
+- Sync between the app and your server. Changes to different fields of one to-do both stay. For the same field the later change wins, and the older value stays under "Earlier values". Deleted to-dos stay deleted. How it works: [docs/sync.md](docs/sync.md).
 
 ## Build it
 
@@ -52,11 +54,33 @@ docker compose up -d --build
 docker compose logs
 ```
 
+## Windows app
+
+Build it on Windows. It needs the WebView2 runtime, which Windows 11 already has.
+
+```sh
+cargo build --release -p todo-hub-desktop
+target\release\todo-hub-app.exe
+```
+
+The app shows the same screens as the server. It runs them itself, reachable from this computer only and from its own window only. It does not listen for other machines.
+
+### Connect a PC to your server
+
+1. On the server, open Settings and make a pairing code under Connected PCs. The code works once, for 10 minutes.
+2. In the app, open Settings and enter the server's address, the code and a name for this PC.
+
+After that the app syncs by itself and shows the state at the bottom of the side bar. The PC gets its own token, which only allows sync. The server keeps a hash of it, and the app stores it encrypted for your Windows account. To shut a PC out, remove it under Settings on the server. Changing your password does not disconnect PCs.
+
+Plain `http://` is accepted for addresses on your own network only. From anywhere else the address must be `https://`. Over plain HTTP, others on the same network could read what is sent, the token included.
+
 ## First login
 
 The first page asks for a setup code. The server writes it to its log (`docker compose logs`, or the window of `cargo run`). Enter it and choose a password of at least 12 characters. No password ships with ToDo-Hub. First login only works from your own network.
 
-Forgot the password? This clears it, ends all sessions and makes the server log a new setup code:
+In the Windows app the setup code is filled in for you.
+
+Forgot the password? This clears it, ends all sessions, removes all connected PCs and makes the server log a new setup code:
 
 ```sh
 docker exec todo-hub-dev todo-hub reset-password
@@ -70,7 +94,7 @@ Without Docker: `todo-hub reset-password`.
 |---|---|---|
 | `AUTH_USERNAME` | `admin` | Name of the account |
 | `TODOHUB_ADDR` | `127.0.0.1:20190`, in the container `0.0.0.0:20190` | Address the server listens on |
-| `TODOHUB_DATA_DIR` | `%LOCALAPPDATA%\ToDo-Hub` on Windows, `~/.local/share/todo-hub` on Linux, `/data` in the container | Folder of the database |
+| `TODOHUB_DATA_DIR` | `%LOCALAPPDATA%\ToDo-Hub` on Windows (app and server), `~/.local/share/todo-hub` on Linux, `/data` in the container | Folder of the database |
 | `TRUSTED_PROXIES` | empty | Addresses or networks of your reverse proxy or tunnel |
 | `CORS_ORIGINS` | empty | Other web origins that may send changes |
 | `TZ` | `UTC` in the compose file | Time zone, until you pick one under Settings |
@@ -82,7 +106,9 @@ The server itself speaks plain HTTP. Keep it on your home network, or put HTTPS 
 
 ## Back up
 
-Stop the server and copy the data folder (`todo-hub.db` and the files next to it).
+Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it). After you restore an older copy on the server, connected PCs send it what it lost.
+
+The file `sync.token` only works for the Windows account that made it. On another PC or account, connect again.
 
 ## License
 

@@ -542,7 +542,9 @@ pub async fn settings_page(
     Query(query): Query<SettingsQuery>,
 ) -> Result<Html, Failure> {
     let notice = if query.saved.as_deref() == Some("password") {
-        Notice::Text("Password changed. Other devices have to sign in again.")
+        Notice::Text(
+            "Password changed. Other browsers have to sign in again. Connected PCs stay connected.",
+        )
     } else {
         Notice::None
     };

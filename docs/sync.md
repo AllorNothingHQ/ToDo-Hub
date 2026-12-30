@@ -84,7 +84,7 @@ Also after a restore: a PC token removed after the backup was made works again (
 
 The server stores only the SHA-256 of the token, shows each PC with the time it was last seen, and removes it on request. The token opens sync and nothing else. It is never in an address or a log. On Windows it is encrypted for your Windows account (DPAPI) in a file in the data folder. The PC follows no redirects, so the token cannot be passed on.
 
-The server speaks plain HTTP. The PC accepts `http` only for an address on your own network (this computer, a private address, a `.local`, `.lan` or `.home.arpa` name, or a name without a dot); anything else needs `https`.
+The server speaks plain HTTP. The PC accepts `http` only for an address on your own network (this computer, a private address, a `.local`, `.lan` or `.home.arpa` name, or a name without a dot); anything else needs `https`. Over plain `http` the PC cannot tell whether the other end is really your server. On a foreign network, someone who answers for that address or name gets the token and the to-dos. Use `https` for a PC that leaves your home. `reset-password` on the server removes every connected PC.
 
 ## The window on the PC
 
