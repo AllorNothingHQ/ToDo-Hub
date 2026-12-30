@@ -94,6 +94,17 @@ pub struct NotesStatus {
     pub revision: i64,
 }
 
+/// The app's windows and what Windows keeps for it.
+pub trait Shell: Send + Sync {
+    /// The widget's settings or the look changed. Returns at once.
+    fn apply(&self);
+    /// Shows the main window on this page of ours. Returns at once.
+    fn open(&self, path: &str);
+    fn starts_with_windows(&self) -> bool;
+    /// The error is for the person to read.
+    fn start_with_windows(&self, on: bool) -> Result<(), String>;
+}
+
 /// How the app runs the server.
 pub struct Desktop {
     /// Random for each run. Every request has to carry it in [`WINDOW_COOKIE`].
@@ -102,6 +113,7 @@ pub struct Desktop {
     pub notes: Arc<dyn Notes>,
     /// Opens an address in the person's browser.
     pub browser: Box<dyn Fn(&str) + Send + Sync>,
+    pub shell: Arc<dyn Shell>,
 }
 
 /// In the app, refuses every request that does not carry the window key.

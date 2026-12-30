@@ -169,6 +169,15 @@ impl Store {
         Ok(tasks.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// When the due date or time was last set, by any computer.
+    pub fn due_set_at(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self.db.query_row(
+            "SELECT MAX(at) FROM changes WHERE entity_id = ?1 AND field IN ('due_date', 'due_time')",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Unticked to-dos: by date and time (none last), then priority, then age.
     pub fn open_tasks(&self) -> Result<Vec<Task>> {
         self.select(

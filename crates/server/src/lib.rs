@@ -13,9 +13,13 @@ mod mail_pages;
 mod net;
 mod notes;
 mod pages;
+mod reminders;
+mod widget;
 
-pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, WINDOW_COOKIE};
+pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, Shell, WINDOW_COOKIE};
 pub use net::{Limits, serve_router};
+pub use reminders::reminder_settings;
+pub use widget::Widget;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -333,6 +337,9 @@ pub fn router(app: Arc<App>) -> Router {
                 .route("/settings/vault", post(notes::save_settings))
                 .route("/settings/vault/folder", post(notes::choose_folder))
                 .route("/settings/vault/forget", post(notes::forget))
+                .route("/widget/pin", post(widget::pin))
+                .route("/settings/widget", post(widget::save_settings))
+                .route("/settings/reminders", post(reminders::save_settings))
                 .route("/accounts/google", post(calendar_pages::sign_in_google))
                 .route(
                     "/accounts/google/cancel",
@@ -359,11 +366,30 @@ pub fn router(app: Arc<App>) -> Router {
         api::router(app.clone())
     };
 
+    // The widget has a page of its own for "not signed in yet": the setup code stays in the
+    // main window. In the app, every request already carries the window key.
+    let widget = if app.desktop.is_some() {
+        Router::new()
+            .route("/widget", get(widget::page))
+            .route("/widget/open", post(widget::open))
+    } else {
+        Router::new()
+    };
+
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/app.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("../assets/app.css")) }),
+        )
+        .route(
+            "/widget.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../assets/widget.js"),
+                )
+            }),
         )
         .route(
             "/app.js",
@@ -378,6 +404,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/login", get(auth::login_page).post(auth::sign_in))
         .route("/logout", post(auth::sign_out))
         .merge(signed_in)
+        .merge(widget)
         .layer(DefaultBodyLimit::max(256 * 1024))
         .merge(api)
         .layer(from_fn_with_state(app.clone(), auth::guard))

@@ -34,12 +34,12 @@ pub struct View {
     done: Vec<Task>,
     pub zone: TimeZone,
     pub today: Date,
-    theme: String,
+    pub theme: String,
     /// The path of the page, where its forms come back to.
     pub path: String,
     pub vault: Vec<Item>,
     /// In the app: what the sidebar says about sync.
-    sync: Option<String>,
+    pub sync: Option<String>,
     /// Finds from mail that wait.
     review: usize,
 }
@@ -84,7 +84,7 @@ pub fn segment(text: &str) -> String {
         .collect()
 }
 
-fn document(title: &str, theme: &str, body: Html) -> Html {
+pub fn document(title: &str, theme: &str, body: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[Some(theme).filter(|t| !t.is_empty())] {
@@ -677,6 +677,8 @@ pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> 
             None => (pc_part(&view, &devices, notice)),
         }
         (notes::settings_part(app))
+        (crate::widget::settings_part(app)?)
+        (crate::reminders::settings_part(app)?)
         (crate::mail_pages::settings_part(app)?)
         h2 { "Dates and look" }
         form.panel.fields method="post" action="/settings" {

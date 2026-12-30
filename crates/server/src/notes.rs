@@ -33,7 +33,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn waiting(&self, kind: Option<Asked>) -> bool {
+    pub fn waiting(&self, kind: Option<Asked>) -> bool {
         self.requests
             .iter()
             .any(|r| r.answer.is_none() && kind.is_none_or(|k| r.ask.kind == k))
