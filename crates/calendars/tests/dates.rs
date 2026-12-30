@@ -294,8 +294,11 @@ fn a_rule_that_names_every_second_of_a_year_is_not_followed() {
         all(60),
         all(60)
     );
-    let started = std::time::Instant::now();
     let body = event(&format!("DTSTART:20270105T090000Z\nRRULE:{rule}"));
+    // The first look at the time zones reads them from disk, which on a fresh machine can take
+    // longer than the limit. That is not what is measured here.
+    zone("Europe/Berlin");
+    let started = std::time::Instant::now();
     assert!(month(&body).len() <= 1);
     assert!(started.elapsed() < std::time::Duration::from_millis(500));
 }
