@@ -117,7 +117,17 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let blank = Url::parse("about:blank")?;
     let origin = inside.as_ref().ok().map(|inside| inside.origin.origin());
     let code = inside.as_ref().ok().map(|inside| inside.code.clone());
-    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(blank))
+    let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(blank));
+    // Development builds only: lets a test drive the real window.
+    #[cfg(debug_assertions)]
+    let builder = match std::env::var("TODOHUB_DEBUG_BROWSER_ARGS") {
+        // The first part is what the window uses anyway.
+        Ok(extra) => builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"
+        )),
+        Err(_) => builder,
+    };
+    let window = builder
         .title("ToDo-Hub")
         .inner_size(1100.0, 760.0)
         .min_inner_size(360.0, 480.0)

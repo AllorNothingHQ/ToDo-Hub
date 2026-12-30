@@ -195,7 +195,7 @@ pub async fn setup_page(
     if !visitor.local {
         return Ok((StatusCode::FORBIDDEN, NOT_LOCAL).into_response());
     }
-    Ok(pages::setup(&user.username, None).into_response())
+    Ok(pages::setup(&user.username, app.desktop.is_some(), None).into_response())
 }
 
 #[derive(Deserialize)]
@@ -217,7 +217,8 @@ pub async fn claim(
         return Ok((StatusCode::FORBIDDEN, NOT_LOCAL).into_response());
     }
     let refuse = |status: StatusCode, message: &str| {
-        Ok((status, pages::setup(&user.username, Some(message))).into_response())
+        let in_app = app.desktop.is_some();
+        Ok((status, pages::setup(&user.username, in_app, Some(message))).into_response())
     };
     let client = &visitor.client;
     let key = limit_key(client, SETUP_KEY_NAME);

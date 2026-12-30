@@ -49,7 +49,9 @@ impl LinkStatus {
         Some(match self.last_sync {
             Some(at) => {
                 let now = jiff::Timestamp::now().to_zoned(zone.clone()).date();
-                format!("Synced {}", crate::pages::moment(zone, at, now))
+                // Today needs no date.
+                let when = crate::pages::moment(zone, at, now);
+                format!("Synced {}", when.strip_prefix("Today ").unwrap_or(&when))
             }
             None => "Connecting".to_owned(),
         })

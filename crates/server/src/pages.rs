@@ -576,7 +576,7 @@ pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> 
             label {
                 span { "Time zone" }
                 input name="timezone" list="zones" value=(zone) autocomplete="off"
-                    placeholder={ "This server's: " (system) };
+                    placeholder={ (if app.desktop.is_some() { "This computer's: " } else { "This server's: " }) (system) };
                 datalist id="zones" {
                     @for name in jiff::tz::db().available() { option value=(name.as_str()) {} }
                 }
@@ -691,12 +691,15 @@ fn door(title: &str, error: Option<&str>, form: Html) -> Html {
     )
 }
 
-pub fn setup(username: &str, error: Option<&str>) -> Html {
+pub fn setup(username: &str, in_app: bool, error: Option<&str>) -> Html {
     door(
         "First login",
         error,
         html! {
-            p { "Choose the password for " b { (username) } ". The setup code is in the server's log." }
+            p {
+                "Choose the password for " b { (username) } ". "
+                @if in_app { "The setup code is filled in for you." } @else { "The setup code is in the server's log." }
+            }
             form.panel.fields method="post" action="/setup" {
                 input type="text" name="username" value=(username) autocomplete="username" hidden readonly;
                 label { span { "Setup code" } input name="code" required autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX"; }
