@@ -389,7 +389,7 @@ impl Keeper {
                 let Edit::Note(line) = Edit::note(&date.to_string(), &request.ask.words) else {
                     unreachable!("a note");
                 };
-                let written = has_note_line(root, scope, &task.note, &line);
+                let written = has_note_line(root, scope, &task.target(), &line);
                 return Ok(Some(if written {
                     Answer::Done
                 } else {

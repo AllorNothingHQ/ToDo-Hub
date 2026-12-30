@@ -49,14 +49,33 @@ fn quotes(line: &str) -> usize {
         .count()
 }
 
+/// What stands after a list marker, if the line starts with one: `-`, `*`, `+`, or a number with
+/// `.` or `)`.
+fn list_item(line: &str) -> Option<(&str, &str)> {
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let end = match line[digits..].chars().next()? {
+        '-' | '*' | '+' if digits == 0 => 1,
+        '.' | ')' if (1..=9).contains(&digits) => digits + 1,
+        _ => return None,
+    };
+    let (marker, rest) = line.split_at(end);
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((marker, rest))
+}
+
+/// The tags that can end a paragraph, as CommonMark lists them. Others, like `<mark>`, are text.
+const BLOCK_TAGS: &str = "address article aside base basefont blockquote body caption center col \
+colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 \
+h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol \
+optgroup option p param pre script search section source style summary table tbody td textarea \
+tfoot th thead title tr track ul";
+
 /// Whether a line starts something of its own, so it does not continue the task above it. As
-/// CommonMark has it: only some things can interrupt a line of text.
-fn starts_a_block(line: &str) -> bool {
-    let bullet = ["- ", "* ", "+ "].iter().any(|b| {
-        line.strip_prefix(b)
-            .is_some_and(|rest| !rest.trim().is_empty())
+/// CommonMark has it: only some things can interrupt a line of text. A line indented less than the
+/// task's text (`outer`) is the next item of a list whatever its number.
+fn starts_a_block(line: &str, outer: bool) -> bool {
+    let item = list_item(line).is_some_and(|(marker, rest)| {
+        outer || (!rest.trim().is_empty() && matches!(marker, "-" | "*" | "+" | "1." | "1)"))
     });
-    let numbered = line.starts_with("1. ") || line.starts_with("1) ");
     let marks: String = line.chars().filter(|c| !c.is_whitespace()).collect();
     let rule = ['-', '*', '_', '=']
         .iter()
@@ -64,17 +83,18 @@ fn starts_a_block(line: &str) -> bool {
     let level = line.len() - line.trim_start_matches('#').len();
     let heading =
         (1..=6).contains(&level) && matches!(line[level..].chars().next(), None | Some(' '));
-    // A tag or comment, not a link in angle brackets.
     let html = line.strip_prefix('<').is_some_and(|rest| {
-        let word = rest.split([' ', '>']).next().unwrap_or_default();
-        !word.contains([':', '@'])
+        let tag = rest.strip_prefix('/').unwrap_or(rest);
+        let word: String = tag
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        let word = word.to_ascii_lowercase();
+        rest.starts_with(['!', '?']) || BLOCK_TAGS.split(' ').any(|t| t == word)
     });
-    bullet
-        || numbered
-        || rule
+    item || rule
         || heading
         || html
-        || matches!(line, "-" | "*" | "+")
         || line.starts_with('|')
         || line.starts_with("```")
         || line.starts_with("~~~")
@@ -135,6 +155,8 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<(String, u
             "\n"
         };
 
+    let column = marker.len() + if gap > 4 { 1 } else { gap };
+
     // Skip what continues the task's text.
     let depth = quotes(line);
     let mut after = end;
@@ -148,13 +170,14 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<(String, u
             .map_or(content.len(), |i| from + i);
         let next = content[from..to].trim_end_matches('\r');
         let words = unquoted(next);
-        if words.is_empty() || quotes(next) > depth || starts_a_block(words) {
+        let indent = next.len() - words.len();
+        let outer = indent < prefix.len() + column;
+        if words.is_empty() || quotes(next) > depth || starts_a_block(words, outer) {
             break;
         }
         after = to;
     }
 
-    let column = marker.len() + if gap > 4 { 1 } else { gap };
     let below = content.get(after + 1..).unwrap_or_default();
     // Beside what is already under the task, so that it stays under the task and not the note.
     let step = match child_indent(below, &prefix, column) {

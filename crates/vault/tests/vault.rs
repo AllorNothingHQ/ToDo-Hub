@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use todo_hub_vault::{Edit, Outcome, Scanner, Scope, Target, Task, tasks_in, write};
+use todo_hub_vault::{Edit, Outcome, Scanner, Scope, Target, Task, has_note_line, tasks_in, write};
 
 struct Vault {
     folder: tempfile::TempDir,
@@ -286,7 +286,8 @@ fn a_note_is_indented_like_the_list_it_is_in() {
     ] {
         let vault = Vault::new(&[("n.md", before)]);
         let a = target(&vault.scan(), "a", 0);
-        assert_eq!(vault.write(&a, &Edit::Note("N".into())), Outcome::Done);
+        let outcome = vault.write(&a, &Edit::Note("N".into()));
+        assert_eq!(outcome, Outcome::Done, "{before:?}");
         assert_eq!(String::from_utf8(vault.get("n.md")).unwrap(), after);
     }
 }
@@ -738,4 +739,44 @@ fn any_mix_of_awkward_lines_is_refused_or_changed_exactly() {
         }
     }
     assert!(done > 500, "{done}");
+}
+
+/// The note must land under its own task whatever the next item looks like.
+#[test]
+fn a_note_goes_before_the_next_item_of_any_number_or_none() {
+    for (old, new) in [
+        ("1. [ ] a\n2. [ ] b\n", "1. [ ] a\n   - N\n2. [ ] b\n"),
+        ("9) [ ] a\n10) x\n", "9) [ ] a\n   - N\n10) x\n"),
+        ("- [ ] a\n- \n", "- [ ] a\n  - N\n- \n"),
+        ("- [ ] a\n-\tb\n", "- [ ] a\n  - N\n-\tb\n"),
+        (
+            "- [ ] a\n  <mark>b</mark>\n",
+            "- [ ] a\n  <mark>b</mark>\n  - N\n",
+        ),
+    ] {
+        let vault = Vault::new(&[("n.md", old)]);
+        let a = target(&vault.scan(), "a", 0);
+        assert_eq!(
+            vault.write(&a, &Edit::Note("N".into())),
+            Outcome::Done,
+            "{old:?}"
+        );
+        assert_eq!(String::from_utf8(vault.get("n.md")).unwrap(), new);
+    }
+}
+
+#[test]
+fn a_note_line_counts_as_written_only_under_its_own_task() {
+    let vault = Vault::new(&[("n.md", "- [ ] a\n  - N\n- [ ] b\n")]);
+    let tasks = vault.scan();
+    let has = |text| {
+        has_note_line(
+            vault.root(),
+            &Scope::default(),
+            &target(&tasks, text, 0),
+            "N",
+        )
+    };
+    assert!(has("a"));
+    assert!(!has("b"));
 }

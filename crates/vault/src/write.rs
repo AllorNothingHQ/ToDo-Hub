@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::note::{clean, insert};
-use crate::parse::{Task, find, nesting, tasks_in};
+use crate::parse::{Task, find, nesting, parent, tasks_in};
 use crate::scan::{MAX_SIZE, Scope, Why, read_note, resolve};
 
 /// How long old versions are kept.
@@ -67,9 +67,9 @@ pub fn fingerprint_note(root: &Path, scope: &Scope, note: &str) -> Option<u64> {
     Some(fingerprint(content.as_bytes()))
 }
 
-/// Whether the note has `- {words}` as a line of its own.
-pub fn has_note_line(root: &Path, scope: &Scope, note: &str, words: &str) -> bool {
-    let Some(path) = resolve(root, scope, note) else {
+/// Whether the target's task has `- {words}` as a line below it, before the next task.
+pub fn has_note_line(root: &Path, scope: &Scope, target: &Target, words: &str) -> bool {
+    let Some(path) = resolve(root, scope, &target.note) else {
         return false;
     };
     let line = format!("- {words}");
@@ -77,8 +77,19 @@ pub fn has_note_line(root: &Path, scope: &Scope, note: &str, words: &str) -> boo
         .ok()
         .and_then(|metadata| read_note(&path, &metadata).ok())
         .is_some_and(|content| {
-            content
+            let found = find(&target.note, &content);
+            let Some(own) = found.iter().position(|f| {
+                f.task.heading == target.heading
+                    && f.task.text == target.text
+                    && f.task.position == target.position
+            }) else {
+                return false;
+            };
+            let from = found[own].at;
+            let to = found.get(own + 1).map_or(content.len(), |next| next.at);
+            content[from..to]
                 .lines()
+                .skip(1)
                 .any(|l| l.trim_start_matches(['>', ' ', '\t']) == line)
         })
 }
@@ -156,8 +167,13 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
     if !exact {
         return Err(Outcome::Refused(Why::NoPlace));
     }
-    // Every line stays where it was in the lists, and none ends up under the new note.
-    if matches!(edit, Edit::Note(_)) && nesting(old, None) != nesting(&new, Some(added)) {
+    // Every line stays where it was in the lists, none ends up under the new note, and the note
+    // is directly under its own task.
+    let own_line = old[..line.at].matches('\n').count();
+    if matches!(edit, Edit::Note(_))
+        && (nesting(old, None) != nesting(&new, Some(added))
+            || parent(&new, added) != Some(own_line))
+    {
         return Err(Outcome::Refused(Why::NoPlace));
     }
     Ok(new)

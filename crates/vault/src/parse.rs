@@ -133,6 +133,27 @@ pub(crate) fn find(note: &str, content: &str) -> Vec<Found> {
 /// For each non-blank line, the list items, quotes and code blocks it is in, each as the line it
 /// starts on. Line numbers count from 0 and skip `without`.
 pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
+    content
+        .split('\n')
+        .zip(owners(content, without))
+        .enumerate()
+        .filter(|(line, (text, _))| {
+            without != Some(*line) && !text.trim_matches(['>', ' ', '\t', '\r']).is_empty()
+        })
+        .map(|(_, (_, owners))| owners)
+        .collect()
+}
+
+/// The first line of the item or quote that holds the item starting on `line`.
+pub(crate) fn parent(content: &str, line: usize) -> Option<usize> {
+    let owners = owners(content, None).into_iter().nth(line)?;
+    (owners.last() == Some(&line))
+        .then(|| owners.iter().rev().nth(1).copied())
+        .flatten()
+}
+
+/// For each line, the first lines of the items, quotes and code blocks it is in, outermost first.
+fn owners(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
     let offset = body(content);
     let starts: Vec<usize> = std::iter::once(0)
         .chain(content.match_indices('\n').map(|(i, _)| i + 1))
@@ -149,7 +170,9 @@ pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> 
             continue;
         }
         let (from, to) = (offset + range.start, offset + range.end);
-        let first = line_of(from);
+        // An indented item's range can begin at the end of the line before it.
+        let blank = content[from..to].len() - content[from..to].trim_start().len();
+        let first = line_of(from + blank);
         // The inserted line itself must hold nothing but itself: mark it as such.
         let owner = if without == Some(first) {
             usize::MAX
@@ -161,15 +184,7 @@ pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> 
             owners.push(owner);
         }
     }
-    content
-        .split('\n')
-        .zip(inside)
-        .enumerate()
-        .filter(|(line, (text, _))| {
-            without != Some(*line) && !text.trim_matches(['>', ' ', '\t', '\r']).is_empty()
-        })
-        .map(|(_, (_, owners))| owners)
-        .collect()
+    inside
 }
 
 /// Every checkbox of one note, ticked ones too.
