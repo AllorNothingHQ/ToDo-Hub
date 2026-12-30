@@ -20,14 +20,19 @@ const NOTES_LIMIT: usize = 20_000;
 const NAME_LIMIT: usize = 100;
 const TAG_LIMIT: usize = 20;
 
-/// Where to go after a form: a path on this site, never another one.
-fn back(path: Option<&str>) -> Redirect {
-    let path = path.filter(|path| {
+/// A path on this site, never another one.
+pub fn local_path(path: Option<&str>) -> &str {
+    path.filter(|path| {
         path.starts_with('/')
             && !path.starts_with("//")
             && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
-    });
-    Redirect::to(path.unwrap_or("/"))
+    })
+    .unwrap_or("/")
+}
+
+/// Where to go after a form.
+fn back(path: Option<&str>) -> Redirect {
+    Redirect::to(local_path(path))
 }
 
 /// Trimmed and cut to `limit` characters.
@@ -128,6 +133,7 @@ pub async fn edit_task(
         .date
         .parse::<Date>()
         .ok()
+        .filter(|date| date.year() >= 1900)
         .or_else(|| (time.is_some() || repeat.is_some()).then_some(day));
     // Keep the day a monthly rule started on unless the rule or the date changed.
     let repeat = repeat.map(|rule| match (task.data.repeat, date) {

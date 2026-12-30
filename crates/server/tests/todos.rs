@@ -197,3 +197,16 @@ async fn styles_and_script_are_served() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_cancel_link_stays_on_this_site() {
+    let site = Site::new();
+    let mut visitor = site.claimed().await;
+    add(&mut visitor, "sweep today").await;
+    let id = id_of(&visitor.get("/").await.body, "sweep");
+    // A browser drops the tab, which would leave "//elsewhere.test".
+    let page = visitor
+        .get(&format!("/tasks/{id}?back=%2F%09%2Felsewhere.test"))
+        .await;
+    assert!(!page.body.contains("elsewhere.test"));
+}

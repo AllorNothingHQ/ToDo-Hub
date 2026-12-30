@@ -20,6 +20,21 @@ use crate::{App, Failure, pages};
 const COOKIE: &str = "todohub_session";
 /// The name the setup code is counted under.
 const SETUP_KEY_NAME: &str = "(setup)";
+/// Longer names are cut before they are counted and logged.
+const NAME_LIMIT: usize = 100;
+
+/// A try that ended in an error of ours says nothing about the password, so it is not counted.
+macro_rules! or_give_back {
+    ($attempt:ident, $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => {
+                $attempt.give_back();
+                return Err(error.into());
+            }
+        }
+    };
+}
 
 /// What the guard learned about the request.
 #[derive(Clone)]
@@ -196,8 +211,12 @@ pub async fn claim(
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, problem);
     }
     let password = form.password;
-    let hash = slowly(&app, move || hash_password(&password)).await?;
-    if !app.store().claim(&user.id, &hash)? {
+    let hash = or_give_back!(
+        attempt,
+        slowly(&app, move || hash_password(&password)).await
+    );
+    let saved = app.store().claim(&user.id, &hash);
+    if !or_give_back!(attempt, saved) {
         attempt.give_back();
         return Ok(Redirect::to("/login").into_response());
     }
@@ -228,7 +247,13 @@ pub async fn sign_in(
     if app.ensure_setup_code()? {
         return Ok(Redirect::to("/setup").into_response());
     }
-    let typed = form.username.trim().to_lowercase();
+    let typed: String = form
+        .username
+        .trim()
+        .to_lowercase()
+        .chars()
+        .take(NAME_LIMIT)
+        .collect();
     let user = app.store().user_by_name(&typed)?;
     // The account's own name in the key, so another spelling gets no new tries.
     let name = user.as_ref().map_or(typed, |user| user.username.clone());
@@ -237,7 +262,7 @@ pub async fn sign_in(
     let refuse = |status: StatusCode, message: &str| {
         Ok((status, pages::login(Some(message))).into_response())
     };
-    let Some(_attempt) = app.limiter.attempt(&key) else {
+    let Some(attempt) = app.limiter.attempt(&key) else {
         tracing::warn!(user = ?name, %client, "sign-in refused: too many tries");
         return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY);
     };
@@ -246,7 +271,7 @@ pub async fn sign_in(
         .map(|user| user.password_hash.clone())
         .filter(|hash| !hash.is_empty());
     let password = form.password;
-    let (checked, new_hash) = slowly(&app, move || match stored {
+    let check = slowly(&app, move || match stored {
         Some(stored) => {
             let checked = verify(&password, &stored);
             let new_hash = (checked.ok && checked.needs_rehash).then(|| hash_password(&password));
@@ -257,7 +282,8 @@ pub async fn sign_in(
             (false, None)
         }
     })
-    .await?;
+    .await;
+    let (checked, new_hash) = or_give_back!(attempt, check);
     let Some(user) = user.filter(|_| checked) else {
         tracing::warn!(user = ?name, %client, "sign-in failed: wrong name or password");
         return refuse(StatusCode::UNAUTHORIZED, "Wrong username or password.");
@@ -306,7 +332,8 @@ pub async fn change_password(
         return refuse(StatusCode::TOO_MANY_REQUESTS, TOO_MANY);
     };
     let (current, stored) = (form.current, user.password_hash.clone());
-    if !slowly(&app, move || verify(&current, &stored).ok).await? {
+    let check = slowly(&app, move || verify(&current, &stored).ok).await;
+    if !or_give_back!(attempt, check) {
         tracing::warn!(user = ?user.username, %client, "password change failed: wrong password");
         return refuse(
             StatusCode::UNAUTHORIZED,
@@ -318,7 +345,10 @@ pub async fn change_password(
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, problem);
     }
     let password = form.password;
-    let hash = slowly(&app, move || hash_password(&password)).await?;
+    let hash = or_give_back!(
+        attempt,
+        slowly(&app, move || hash_password(&password)).await
+    );
     {
         let store = app.store();
         store.set_password(&user.id, &hash)?;

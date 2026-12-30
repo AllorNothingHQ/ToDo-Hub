@@ -13,6 +13,7 @@ use serde::Deserialize;
 use todo_hub_core::{Priority, Unit, due_words, long_day_words, short_day_words};
 use todo_hub_store::{List, Task, User};
 
+use crate::actions::local_path;
 use crate::auth::Session;
 use crate::{App, Failure, date_in, time_zone, today};
 
@@ -389,10 +390,7 @@ pub async fn task_page(
     };
     let data = &task.data;
     // Checked again when the form is sent.
-    let back = query
-        .back
-        .filter(|b| b.starts_with('/') && !b.starts_with("//") && !b.contains('\\'))
-        .unwrap_or_else(|| "/".to_owned());
+    let back = local_path(query.back.as_deref());
     let unit = data.repeat.map(|r| r.unit);
     let main = html! {
         div.top { h1 { "Edit to-do" } }

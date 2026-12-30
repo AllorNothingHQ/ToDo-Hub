@@ -59,6 +59,11 @@ impl Store {
             "UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ''",
             [id, password_hash],
         )?;
+        if changed == 1 {
+            // Nothing from before the claim stays signed in.
+            self.db
+                .execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
+        }
         Ok(changed == 1)
     }
 
