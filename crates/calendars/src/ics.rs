@@ -10,6 +10,7 @@ use crate::zones;
 const MAX_LINES: usize = 40_000;
 const TITLE_LIMIT: usize = 500;
 const LINK_LIMIT: usize = 1000;
+const UID_LIMIT: usize = 1024;
 const MAX_RULES: usize = 4;
 const MAX_RULE: usize = 500;
 const MAX_DATES: usize = 2000;
@@ -324,6 +325,23 @@ impl Event {
             link: self.get("URL").and_then(|p| safe_link(&p.value)),
         })
     }
+}
+
+/// The UID of a resource's first appointment, or nothing.
+pub(crate) fn uid(source: &str) -> String {
+    let mut inside = false;
+    for line in lines(source) {
+        let Some(found) = property(&line) else {
+            continue;
+        };
+        let value = found.value.trim();
+        match found.name.as_str() {
+            "BEGIN" if value.eq_ignore_ascii_case("VEVENT") => inside = true,
+            "UID" if inside && value.len() <= UID_LIMIT => return value.to_owned(),
+            _ => {}
+        }
+    }
+    String::new()
 }
 
 /// The record of one resource, or `None` if there is nothing to show from it.

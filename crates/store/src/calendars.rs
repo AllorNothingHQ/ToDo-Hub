@@ -59,6 +59,9 @@ pub struct CalendarRecord {
     pub calendar_id: String,
     pub href: String,
     pub record: String,
+    /// The event's iCalendar UID. Older servers leave it out.
+    #[serde(default)]
+    pub uid: String,
 }
 
 /// How far a fetch read one calendar, which says what may be removed from it.
@@ -90,6 +93,7 @@ pub struct FetchedCalendar {
 pub struct FetchedEvent {
     pub href: String,
     pub etag: String,
+    pub uid: String,
     pub record: Option<String>,
 }
 
@@ -235,10 +239,11 @@ fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar], whole: b
             )?;
             differs |= !same;
             tx.execute(
-                "INSERT INTO calendar_events (calendar_id, href, etag, record)
-                     VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (calendar_id, href) DO UPDATE SET etag = ?3, record = ?4",
-                params![id, event.href, event.etag, record],
+                "INSERT INTO calendar_events (calendar_id, href, etag, record, uid)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (calendar_id, href)
+                     DO UPDATE SET etag = ?3, record = ?4, uid = ?5",
+                params![id, event.href, event.etag, record, event.uid],
             )?;
         }
     }
@@ -490,7 +495,7 @@ impl Store {
     /// The events of the calendars that show.
     pub fn calendar_records(&self) -> Result<Vec<CalendarRecord>> {
         let mut query = self.db.prepare(
-            "SELECT e.calendar_id, e.href, e.record FROM calendar_events e
+            "SELECT e.calendar_id, e.href, e.record, e.uid FROM calendar_events e
              LEFT JOIN calendar_choices k ON k.id = e.calendar_id
              WHERE e.record <> '' AND IFNULL(k.shown, 1) <> 0",
         )?;
@@ -499,6 +504,7 @@ impl Store {
                 calendar_id: row.get(0)?,
                 href: row.get(1)?,
                 record: row.get(2)?,
+                uid: row.get(3)?,
             })
         })?;
         Ok(found.collect::<rusqlite::Result<_>>()?)
@@ -538,12 +544,13 @@ impl Store {
             .collect();
         let ids: HashSet<&str> = calendars.iter().map(|c| c.id.as_str()).collect();
         let events = tx
-            .prepare("SELECT calendar_id, href, record FROM calendar_events WHERE record <> ''")?
+            .prepare("SELECT calendar_id, href, record, uid FROM calendar_events WHERE record <> ''")?
             .query_map([], |row| {
                 Ok(CalendarRecord {
                     calendar_id: row.get(0)?,
                     href: row.get(1)?,
                     record: row.get(2)?,
+                uid: row.get(3)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -618,9 +625,9 @@ impl Store {
             .filter(|e| e.record.len() <= MAX_RECORD)
         {
             tx.execute(
-                "INSERT OR REPLACE INTO calendar_events (calendar_id, href, etag, record)
-                 VALUES (?1, ?2, '', ?3)",
-                params![event.calendar_id, event.href, event.record],
+                "INSERT OR REPLACE INTO calendar_events (calendar_id, href, etag, record, uid)
+                 VALUES (?1, ?2, '', ?3, ?4)",
+                params![event.calendar_id, event.href, event.record, event.uid],
             )?;
         }
         set(&tx, MIRRORED, &snapshot.rev)?;

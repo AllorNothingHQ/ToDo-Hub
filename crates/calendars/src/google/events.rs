@@ -173,7 +173,7 @@ fn fits(record: &Record) -> bool {
 
 /// What `items` make of the series `kept` holds, by their IDs.
 pub(super) fn assemble(items: &[Value], kept: &HashMap<String, String>) -> Series {
-    let mut touched: HashMap<String, (String, Record)> = HashMap::new();
+    let mut touched: HashMap<String, (String, String, Record)> = HashMap::new();
     let mut order = Vec::new();
     let mut gone = HashSet::new();
     // The series first, so that a cancelled one takes its changed dates with it.
@@ -192,15 +192,18 @@ pub(super) fn assemble(items: &[Value], kept: &HashMap<String, String>) -> Serie
             gone.insert(key.to_owned());
             continue;
         }
-        let (etag, record) = touched.entry(key.to_owned()).or_insert_with(|| {
+        let (etag, uid, record) = touched.entry(key.to_owned()).or_insert_with(|| {
             order.push(key.to_owned());
             let record = kept
                 .get(key)
                 .and_then(|json| serde_json::from_str(json).ok())
                 .unwrap_or_default();
-            (String::new(), record)
+            (String::new(), String::new(), record)
         });
         text(item, "etag").unwrap_or_default().clone_into(etag);
+        if let Some(known) = text(item, "iCalUID").filter(|uid| uid.len() <= MAX_ID) {
+            known.clone_into(uid);
+        }
         if parent.is_some() {
             if let Some(at) = when(&item["originalStartTime"]) {
                 let to = (!hidden(item) && !declined(item))
@@ -225,7 +228,7 @@ pub(super) fn assemble(items: &[Value], kept: &HashMap<String, String>) -> Serie
     let changed = order
         .into_iter()
         .filter_map(|key| {
-            let (etag, record) = touched.remove(&key)?;
+            let (etag, uid, record) = touched.remove(&key)?;
             let shows = record.main.is_some() || record.changes.iter().any(|c| c.to.is_some());
             // A record without anything to show is kept too while a series may still need its
             // cancelled dates.
@@ -233,6 +236,7 @@ pub(super) fn assemble(items: &[Value], kept: &HashMap<String, String>) -> Serie
             Some(Event {
                 href: key,
                 etag,
+                uid,
                 record: (keep && fits(&record)).then_some(record),
             })
         })

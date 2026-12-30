@@ -63,6 +63,7 @@ fn kept(found: Vec<Fetched>) -> Vec<FetchedCalendar> {
                 .map(|event| FetchedEvent {
                     href: event.href,
                     etag: event.etag,
+                    uid: event.uid,
                     record: event
                         .record
                         .and_then(|record| serde_json::to_string(&record).ok()),

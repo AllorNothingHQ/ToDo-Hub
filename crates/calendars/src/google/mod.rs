@@ -39,7 +39,7 @@ const MAX_BYTES: usize = 12 * 1024 * 1024;
 const MAX_ID: usize = 1000;
 const NAME_LIMIT: usize = 100;
 /// What is asked of each event. Descriptions, guests and attachments are not.
-const FIELDS: &str = "items(id,etag,status,eventType,summary,location,htmlLink,start,end,recurrence,recurringEventId,originalStartTime,attendees(self,responseStatus)),nextPageToken,nextSyncToken";
+const FIELDS: &str = "items(id,iCalUID,etag,status,eventType,summary,location,htmlLink,start,end,recurrence,recurringEventId,originalStartTime,attendees(self,responseStatus)),nextPageToken,nextSyncToken";
 
 /// Where Google is. Only a test build can be pointed elsewhere.
 #[derive(Debug, Clone)]
