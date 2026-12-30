@@ -97,6 +97,8 @@ pub enum Why {
     Cloud,
     TooLarge,
     NotUtf8,
+    /// A line added there would change what the lines around it belong to.
+    NoPlace,
 }
 
 impl Why {
@@ -106,6 +108,7 @@ impl Why {
             Self::Cloud => "only in the cloud",
             Self::TooLarge => "too large",
             Self::NotUtf8 => "not UTF-8",
+            Self::NoPlace => "no safe place for the line",
         }
     }
 }

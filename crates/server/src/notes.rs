@@ -273,6 +273,7 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
     }
     let writing_off = !vaults.is_empty() && vaults.values().all(|v| !v.writing);
     let unread: Vec<&(String, String)> = vaults.values().flat_map(|v| &v.unread).collect();
+    let unread_total: usize = vaults.values().map(|v| v.total).sum();
     let main = html! {
         div.top {
             h1 { "Vault" }
@@ -292,10 +293,13 @@ pub async fn page(State(app): State<Arc<App>>, Query(find): Query<Find>) -> Resu
         }
         @if !unread.is_empty() {
             details.group {
-                summary { (count(unread.len(), "note")) " could not be read" }
+                summary { (count(unread_total, "note")) " could not be read" }
                 ul.panel {
                     @for (path, why) in &unread {
                         li.row { div.body { div.title { (path) } div.meta { span { (why) } } } }
+                    }
+                    @if unread_total > unread.len() {
+                        li.row { div.body { "And " (unread_total - unread.len()) " more." } }
                     }
                 }
             }

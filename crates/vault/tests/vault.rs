@@ -564,3 +564,67 @@ fn a_thousand_tasks_are_quick() {
     }
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn a_note_never_takes_over_the_lines_below_it() {
+    for (before, after) in [
+        ("- [ ] a\n    - child\n", "- [ ] a\n    - N\n    - child\n"),
+        (
+            "- [ ] a\n\n    - child\n",
+            "- [ ] a\n    - N\n\n    - child\n",
+        ),
+        (
+            "- [ ] a\n\n    more words\n",
+            "- [ ] a\n    - N\n\n    more words\n",
+        ),
+        ("- [ ] a\n  #tag\n", "- [ ] a\n  #tag\n  - N\n"),
+        ("- [ ] a\n  ***bold***\n", "- [ ] a\n  ***bold***\n  - N\n"),
+        (
+            "- [ ] a\n  <https://example.test>\n",
+            "- [ ] a\n  <https://example.test>\n  - N\n",
+        ),
+        (
+            "- [ ] a\n  2027. was good\n",
+            "- [ ] a\n  2027. was good\n  - N\n",
+        ),
+    ] {
+        let vault = Vault::new(&[("n.md", before)]);
+        let a = target(&vault.scan(), "a", 0);
+        assert_eq!(
+            vault.write(&a, &Edit::Note("N".into())),
+            Outcome::Done,
+            "{before:?}"
+        );
+        assert_eq!(
+            String::from_utf8(vault.get("n.md")).unwrap(),
+            after,
+            "{before:?}"
+        );
+    }
+}
+
+#[test]
+fn a_typed_backslash_cannot_open_a_comment() {
+    let Edit::Note(line) = Edit::note("2027-01-05", r"\<!-- x \\<b>") else {
+        unreachable!()
+    };
+    assert!(line.ends_with(r"\<!-- x \<b>"), "{line}");
+}
+
+#[test]
+fn a_write_that_does_not_happen_leaves_no_copy() {
+    let vault = Vault::new(&[("n.md", "- [ ] one\n")]);
+    let one = target(&vault.scan(), "one", 0);
+    for _ in 0..3 {
+        assert_eq!(
+            vault.write_with(&one, &Edit::Tick, |_, _| false),
+            Outcome::Busy
+        );
+    }
+    assert_eq!(
+        fs::read_dir(vault.data.path().join("backups"))
+            .unwrap()
+            .count(),
+        0
+    );
+}

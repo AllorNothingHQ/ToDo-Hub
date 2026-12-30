@@ -5,7 +5,7 @@
 CREATE TABLE vaults (
     id TEXT PRIMARY KEY,
     writing INTEGER NOT NULL DEFAULT 0,
-    unread TEXT NOT NULL DEFAULT '[]'
+    unread TEXT NOT NULL DEFAULT ''
 );
 
 -- Synced. note, heading, text, ord, equal and state come from the PC; due_date, priority, tags and

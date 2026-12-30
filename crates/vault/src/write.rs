@@ -3,11 +3,11 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::note::{clean, insert};
-use crate::parse::{Task, find, tasks_in};
+use crate::parse::{Task, find, nesting, tasks_in};
 use crate::scan::{MAX_SIZE, Scope, Why, read_note, resolve};
 
 /// How long old versions are kept.
@@ -65,6 +65,22 @@ pub fn fingerprint_note(root: &Path, scope: &Scope, note: &str) -> Option<u64> {
     Some(fingerprint(content.as_bytes()))
 }
 
+/// Whether the note has `- {words}` as a line of its own.
+pub fn has_note_line(root: &Path, scope: &Scope, note: &str, words: &str) -> bool {
+    let Some(path) = resolve(root, scope, note) else {
+        return false;
+    };
+    let line = format!("- {words}");
+    std::fs::metadata(&path)
+        .ok()
+        .and_then(|metadata| read_note(&path, &metadata).ok())
+        .is_some_and(|content| {
+            content
+                .lines()
+                .any(|l| l.trim_start_matches(['>', ' ', '\t']) == line)
+        })
+}
+
 /// The new content, or what to answer instead. `old` is valid UTF-8.
 fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String, Outcome> {
     let found = find(note, old);
@@ -77,6 +93,8 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
         })
         .filter(|f| f.task.count == target.count)
         .ok_or(Outcome::Changed)?;
+    // The number of the line a note adds.
+    let mut added = 0;
     let (new, expected) = match edit {
         Edit::Tick => {
             if !line.task.open {
@@ -102,7 +120,8 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
             {
                 return Err(Outcome::Changed);
             }
-            let new = insert(old, line.at, words).ok_or(Outcome::Changed)?;
+            let (new, number) = insert(old, line.at, words).ok_or(Outcome::Changed)?;
+            added = number;
             let same = found.iter().map(|f| f.task.clone()).collect();
             (new, same)
         }
@@ -114,7 +133,11 @@ fn change(note: &str, old: &str, target: &Target, edit: &Edit) -> Result<String,
         Edit::Note(_) => lines(&new) == lines(old) + 1,
     };
     if tasks_in(note, &new) != expected || !size_fits {
-        return Err(Outcome::Changed);
+        return Err(Outcome::Refused(Why::NoPlace));
+    }
+    // Every line stays where it was in the lists, and none ends up under the new note.
+    if matches!(edit, Edit::Note(_)) && nesting(old, None) != nesting(&new, Some(added)) {
+        return Err(Outcome::Refused(Why::NoPlace));
     }
     Ok(new)
 }
@@ -152,7 +175,7 @@ fn since_1970() -> u128 {
 }
 
 /// Keeps the old version in the app's data folder.
-fn back_up(folder: &Path, note: &str, content: &[u8]) -> std::io::Result<()> {
+fn back_up(folder: &Path, note: &str, content: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let name = note.rsplit('/').next().unwrap_or("note.md");
     let short: String = name.chars().take(80).collect();
@@ -161,7 +184,29 @@ fn back_up(folder: &Path, note: &str, content: &[u8]) -> std::io::Result<()> {
         since_1970(),
         fingerprint(note.as_bytes())
     ));
-    save(&path, content)
+    save(&path, content)?;
+    Ok(path)
+}
+
+/// Temporary files a stopped write left beside the note, a day or more ago.
+fn remove_leftovers(note: &Path) {
+    let Some(Ok(entries)) = note.parent().map(std::fs::read_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_str().is_some_and(|name| {
+            name.strip_prefix(".todo-hub-")
+                .and_then(|rest| rest.strip_suffix(".tmp"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT / 30));
+        if ours && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Removes copies older than 30 days.
@@ -210,22 +255,24 @@ pub fn write(
         Err(Why::Locked) => return Outcome::Busy,
         Err(why) => return Outcome::Refused(why),
     };
+    // A note somebody is saving may be half there: judge it once it is left alone.
     let new = match change(&target.note, &old, target, edit) {
+        Err(Outcome::Done) => return Outcome::Done,
+        _ if recent && !quiet.is_zero() => return Outcome::Busy,
         Ok(new) => new,
         Err(outcome) => return outcome,
     };
-    if recent && !quiet.is_zero() {
+    let Ok(copy) = back_up(backups, &target.note, old.as_bytes()) else {
         return Outcome::Busy;
-    }
-    if back_up(backups, &target.note, old.as_bytes()).is_err() {
-        return Outcome::Busy;
-    }
+    };
+    remove_leftovers(&path);
 
     // Next to the note, so that the rename is one step. Not `.md`, so nothing takes it for a note.
     let temporary = path.with_file_name(format!(".todo-hub-{}.tmp", since_1970()));
     let outcome = replace(&path, &temporary, &old, &new, &mut journal);
     if outcome != Outcome::Done {
         let _ = std::fs::remove_file(&temporary);
+        let _ = std::fs::remove_file(&copy);
     }
     outcome
 }

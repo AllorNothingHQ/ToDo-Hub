@@ -11,4 +11,6 @@ mod write;
 pub use note::clean;
 pub use parse::{Task, tasks_in};
 pub use scan::{DEFAULT_EXCLUDE, Scan, Scanner, Scope, Unread, Why};
-pub use write::{Edit, Outcome, Target, fingerprint, fingerprint_note, prune_backups, write};
+pub use write::{
+    Edit, Outcome, Target, fingerprint, fingerprint_note, has_note_line, prune_backups, write,
+};

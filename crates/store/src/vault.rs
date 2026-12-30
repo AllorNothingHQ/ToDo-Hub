@@ -13,6 +13,8 @@ use crate::{Result, Store, now_ms, write};
 
 /// The most characters of a task or heading that are kept. A longer line is shown cut.
 const LINE_LIMIT: usize = 2000;
+/// The most unread notes that are listed.
+const UNREAD_LIMIT: usize = 100;
 
 /// A task is its note, heading, text and position among equal lines.
 pub fn vault_task_id(note: &str, heading: &str, text: &str, position: u32) -> String {
@@ -148,8 +150,10 @@ pub struct Request {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultInfo {
     pub writing: bool,
-    /// Notes that could not be read, each with why.
+    /// Notes that could not be read, each with why. Only the first hundred are kept.
     pub unread: Vec<(String, String)>,
+    /// How many there are.
+    pub total: usize,
 }
 
 fn cut(text: &str) -> String {
@@ -468,7 +472,15 @@ impl Store {
         let tx = self.transaction()?;
         let lines = || tx.query_row("SELECT IFNULL(MAX(seq), 0) FROM changes", [], |r| r.get(0));
         let before: i64 = lines()?;
-        let unread = serde_json::to_string(&info.unread).map_err(|_| crate::Error::BadRecord)?;
+        // Short enough for one synced value, whatever the vault holds.
+        let first: Vec<(String, &String)> = info
+            .unread
+            .iter()
+            .take(UNREAD_LIMIT)
+            .map(|(path, why)| (path.chars().take(300).collect(), why))
+            .collect();
+        let unread =
+            serde_json::to_string(&(info.total, first)).map_err(|_| crate::Error::BadRecord)?;
         let fields = [
             ("writing", Value::Integer(info.writing.into())),
             ("unread", text(unread)),
@@ -484,9 +496,11 @@ impl Store {
         let mut query = self.db.prepare("SELECT id, writing, unread FROM vaults")?;
         let rows = query.query_map([], |row| {
             let unread: String = row.get(2)?;
+            let (total, unread) = serde_json::from_str(&unread).unwrap_or_default();
             let info = VaultInfo {
                 writing: row.get::<_, i64>(1)? != 0,
-                unread: serde_json::from_str(&unread).unwrap_or_default(),
+                unread,
+                total,
             };
             Ok((row.get(0)?, info))
         })?;

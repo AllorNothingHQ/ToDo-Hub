@@ -40,8 +40,8 @@ The words of a note are reduced to one line without control characters. `<` befo
 
 1. Resolve the path: inside the vault, in the chosen folders, through no link.
 2. Wait until the note has been left alone for two seconds.
-3. Read it, find the line. Gone, or a different number of equal lines: "changed", nothing written.
-4. Make the change in memory: one byte for a tick, one inserted line for a note. Line endings, a byte order mark and a missing last newline stay. Parse the result again: the same checkboxes must be there.
+3. Read it, find the line. Gone, or a different number of equal lines: "changed", nothing written. A note line goes after the lines that continue the task's text and before what is under the task.
+4. Make the change in memory: one byte for a tick, one inserted line for a note. Line endings, a byte order mark and a missing last newline stay. Parse the result again: the same checkboxes must be there, every line must be in the same list items as before, and nothing under the new line. Otherwise "no safe place", nothing written.
 5. Save the old version to `vault-backups` (kept 30 days).
 6. Write the new version to a temporary file next to the note.
 7. Record the fingerprints before and after in the local journal.
@@ -60,5 +60,6 @@ The journal makes a request happen once: after a crash between steps 8 and the a
 ## Limits
 
 - A program that replaces a note by renaming over it in the instant between the last comparison and the rename would be overwritten. The old version from step 5 is from just before.
+- Equal lines under one heading are told apart by position only. If one is removed and another like it added before the PC acts, the count is the same and the one now at that position is changed.
 - Replacing a file gives it a new creation time and drops alternate data streams.
 - Renaming a note or heading, or editing a task's text, makes a new task: its date and tags do not move along.

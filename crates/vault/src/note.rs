@@ -23,6 +23,10 @@ pub fn clean(typed: &str) -> String {
                 .peek()
                 .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '!' | '?' | '/'))
         {
+            // A typed backslash would escape ours and leave the tag open.
+            while out.ends_with('\\') {
+                out.pop();
+            }
             out.push('\\');
         }
         out.push(c);
@@ -45,26 +49,60 @@ fn quotes(line: &str) -> usize {
         .count()
 }
 
-/// Whether a line starts something of its own, so it does not continue the task above it.
+/// Whether a line starts something of its own, so it does not continue the task above it. As
+/// CommonMark has it: only some things can interrupt a line of text.
 fn starts_a_block(line: &str) -> bool {
-    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let numbered = digits > 0 && line[digits..].starts_with(['.', ')']);
-    let bullet = ["- ", "* ", "+ "].iter().any(|b| line.starts_with(b));
-    let rule = ["---", "***", "___", "==="]
+    let bullet = ["- ", "* ", "+ "].iter().any(|b| {
+        line.strip_prefix(b)
+            .is_some_and(|rest| !rest.trim().is_empty())
+    });
+    let numbered = line.starts_with("1. ") || line.starts_with("1) ");
+    let marks: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    let rule = ['-', '*', '_', '=']
         .iter()
-        .any(|r| line.starts_with(r));
-    numbered
-        || bullet
+        .any(|m| marks.len() >= 3 && marks.chars().all(|c| c == *m));
+    let level = line.len() - line.trim_start_matches('#').len();
+    let heading =
+        (1..=6).contains(&level) && matches!(line[level..].chars().next(), None | Some(' '));
+    // A tag or comment, not a link in angle brackets.
+    let html = line.strip_prefix('<').is_some_and(|rest| {
+        let word = rest.split([' ', '>']).next().unwrap_or_default();
+        !word.contains([':', '@'])
+    });
+    bullet
+        || numbered
         || rule
+        || heading
+        || html
         || matches!(line, "-" | "*" | "+")
-        || line.starts_with(['#', '|', '<'])
+        || line.starts_with('|')
         || line.starts_with("```")
         || line.starts_with("~~~")
 }
 
+/// The indent of the first line below the task's text, if that line belongs to the task.
+fn child_indent<'a>(below: &'a str, prefix: &str, content: usize) -> Option<&'a str> {
+    let width = |indent: &str| {
+        indent
+            .chars()
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum::<usize>()
+    };
+    let line = below
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r'))
+        .find(|line| !unquoted(line).is_empty())?;
+    let indent = &line[..line.len() - unquoted(line).len()];
+    let start = width(prefix) + content;
+    (width(indent) >= start && width(indent) < start + 4)
+        .then(|| indent.strip_prefix(prefix))
+        .flatten()
+}
+
 /// Puts `- {words}` under the task whose box is at `at`, after the lines that continue the task's
-/// own text. `None` if the line does not look as expected.
-pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<String> {
+/// own text. Returns the new content and the new line's number from 0. `None` if the task's line
+/// does not look as expected.
+pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<(String, usize)> {
     let start = content[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = content[at..].find('\n').map_or(content.len(), |i| at + i);
     let line = content[start..end].trim_end_matches('\r');
@@ -116,14 +154,13 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<String> {
         after = to;
     }
 
-    let tabbed = prefix.contains('\t')
-        || content
-            .get(after + 1..)
-            .is_some_and(|rest| rest.starts_with(&format!("{prefix}\t")));
-    let step = if tabbed {
-        "\t".to_owned()
-    } else {
-        " ".repeat(marker.len() + if gap > 4 { 1 } else { gap })
+    let column = marker.len() + if gap > 4 { 1 } else { gap };
+    let below = content.get(after + 1..).unwrap_or_default();
+    // Beside what is already under the task, so that it stays under the task and not the note.
+    let step = match child_indent(below, &prefix, column) {
+        Some(indent) => indent.to_owned(),
+        None if prefix.contains('\t') => "\t".to_owned(),
+        None => " ".repeat(column),
     };
     // The point before the line's end, so that a last line without one stays without.
     let point = after - usize::from(content[..after].ends_with('\r'));
@@ -133,5 +170,6 @@ pub(crate) fn insert(content: &str, at: usize, words: &str) -> Option<String> {
         out.push_str(part);
     }
     out.push_str(&content[point..]);
-    Some(out)
+    let number = content[..point].matches('\n').count() + 1;
+    Some((out, number))
 }

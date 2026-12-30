@@ -31,6 +31,7 @@ fn filled(site: &Site, writing: bool) -> Store {
     let info = VaultInfo {
         writing,
         unread: vec![("Home/Big.md".into(), "too large".into())],
+        total: 1,
     };
     store.set_vault_info("pc", &info).unwrap();
     store

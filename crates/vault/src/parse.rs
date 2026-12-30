@@ -120,6 +120,48 @@ pub(crate) fn find(note: &str, content: &str) -> Vec<Found> {
     found
 }
 
+/// For each non-blank line, the list items, quotes and code blocks it is in, each as the line it
+/// starts on. Line numbers count from 0 and skip `without`.
+pub(crate) fn nesting(content: &str, without: Option<usize>) -> Vec<Vec<usize>> {
+    let offset = body(content);
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(content.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let line_of = |at: usize| starts.partition_point(|start| *start <= at) - 1;
+    let number = |line: usize| line - usize::from(without.is_some_and(|w| line > w));
+    let mut inside: Vec<Vec<usize>> = vec![Vec::new(); starts.len()];
+    let parser = Parser::new_ext(&content[offset..], Options::ENABLE_TASKLISTS).into_offset_iter();
+    for (event, range) in parser {
+        if !matches!(
+            event,
+            Event::Start(Tag::Item | Tag::BlockQuote(_) | Tag::CodeBlock(_))
+        ) {
+            continue;
+        }
+        let (from, to) = (offset + range.start, offset + range.end);
+        let first = line_of(from);
+        // The inserted line itself must hold nothing but itself: mark it as such.
+        let owner = if without == Some(first) {
+            usize::MAX
+        } else {
+            number(first)
+        };
+        let last = line_of(to.saturating_sub(1).max(from));
+        for owners in inside.iter_mut().take(last + 1).skip(first) {
+            owners.push(owner);
+        }
+    }
+    content
+        .split('\n')
+        .zip(inside)
+        .enumerate()
+        .filter(|(line, (text, _))| {
+            without != Some(*line) && !text.trim_matches(['>', ' ', '\t', '\r']).is_empty()
+        })
+        .map(|(_, (_, owners))| owners)
+        .collect()
+}
+
 /// Every checkbox of one note, ticked ones too.
 pub fn tasks_in(note: &str, content: &str) -> Vec<Task> {
     find(note, content).into_iter().map(|f| f.task).collect()

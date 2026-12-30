@@ -16,7 +16,7 @@ use todo_hub_server::{DATABASE, Notes, NotesStatus};
 use todo_hub_store::{Answer, Asked, LineState, Request, Seen, Store, VaultInfo, vault_task_id};
 use todo_hub_vault::{
     DEFAULT_EXCLUDE, Edit, Outcome, Scan, Scanner, Scope, Task, clean, fingerprint_note,
-    prune_backups, write,
+    has_note_line, prune_backups, write,
 };
 use uuid::Uuid;
 
@@ -43,6 +43,8 @@ pub type Picker = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 #[derive(Default)]
 struct State {
     scanner: Scanner,
+    /// Requests whose note was busy: when to try again, and how often it has been.
+    busy: HashMap<String, (Instant, u32)>,
     /// Tasks the last look did not find. Gone only if the next does not find them either.
     missed: HashSet<String>,
     pruned: Option<Instant>,
@@ -251,6 +253,7 @@ impl Keeper {
             }
             let info = VaultInfo {
                 writing: settings.writing,
+                total: unread.len(),
                 unread: unread.clone(),
             };
             changed |= store.set_vault_info(&settings.id, &info).map_err(words)?;
@@ -263,7 +266,29 @@ impl Keeper {
             if task.is_none() && scan.unread.iter().any(|u| u.covers(&note)) {
                 continue;
             }
-            if let Some(answer) = self.carry_out(&settings, root, &scope, &request, task)? {
+            let tried = state.busy.get(&request.id).copied();
+            if tried.is_some_and(|(next, _)| Instant::now() < next) {
+                continue;
+            }
+            let answer = self.carry_out(&settings, root, &scope, &request, task)?;
+            match answer {
+                Some(_) => {
+                    state.busy.remove(&request.id);
+                }
+                // Try again, less and less often: at most once a minute.
+                None => {
+                    let times = tried.map_or(0, |(_, times)| times);
+                    let wait = if self.quiet.is_zero() {
+                        Duration::ZERO
+                    } else {
+                        Duration::from_secs(1 << times.min(6)).min(Duration::from_secs(60))
+                    };
+                    state
+                        .busy
+                        .insert(request.id.clone(), (Instant::now() + wait, times + 1));
+                }
+            }
+            if let Some(answer) = answer {
                 lock(&self.store)
                     .answer_vault(&request.id, answer)
                     .map_err(words)?;
@@ -329,9 +354,19 @@ impl Keeper {
             if now == Some(after) {
                 return Ok(Some(Answer::Done));
             }
-            // A tick can safely be tried again; a note might be there twice.
+            // A tick can safely be tried again. A note whose line is there was written; one
+            // whose note was changed since is not tried again, or it might be there twice.
             if now != Some(before) && request.ask.kind == Asked::Note {
-                return Ok(Some(Answer::Changed));
+                let date = request.ask.date.parse().unwrap_or_else(|_| today());
+                let Edit::Note(line) = Edit::note(&date.to_string(), &request.ask.words) else {
+                    unreachable!("a note");
+                };
+                let written = has_note_line(root, scope, &task.note, &line);
+                return Ok(Some(if written {
+                    Answer::Done
+                } else {
+                    Answer::Changed
+                }));
             }
         }
         let edit = match request.ask.kind {
