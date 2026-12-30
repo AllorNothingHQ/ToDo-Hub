@@ -27,3 +27,30 @@ document.addEventListener("submit", (event) => {
   const question = event.target.dataset.confirm;
   if (question && !confirm(question)) event.preventDefault();
 });
+
+// Reloads when a change arrives from another computer, but never over something being typed.
+const typing = () => {
+  if (document.activeElement?.matches("input:not([type=checkbox]), textarea, select")) return true;
+  return [...document.querySelectorAll("input:not([type=hidden], [type=checkbox]), textarea")].some(
+    (field) => field.value !== field.defaultValue,
+  );
+};
+
+if (document.querySelector(".shell")) {
+  let shown;
+  const look = async () => {
+    try {
+      const answer = await fetch("/version", { redirect: "manual", cache: "no-store" });
+      if (!answer.ok) return;
+      const now = await answer.json();
+      const line = document.querySelector(".side .sync");
+      if (line && now.sync) line.textContent = now.sync;
+      shown ??= now.version;
+      if (now.version !== shown && !typing()) location.reload();
+    } catch {
+      // Not reachable right now: the next look tries again.
+    }
+  };
+  look();
+  setInterval(look, 3000);
+}

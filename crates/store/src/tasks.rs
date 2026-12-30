@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use todo_hub_core::{Priority, Repeat};
 use uuid::Uuid;
 
-use crate::{Result, Store, now_ms, write};
+use crate::{Result, Stamp, Store, now_ms, stamp, write, write_at};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct List {
@@ -35,8 +35,13 @@ pub struct Task {
     pub done_at: Option<i64>,
 }
 
-const COLUMNS: &str =
-    "id, list_id, title, notes, priority, due_date, due_time, repeat, tags, done_at";
+// A list that is gone, or has not arrived yet, shows as the Inbox.
+const COLUMNS: &str = "id,
+    (SELECT id FROM lists WHERE lists.id = tasks.list_id AND lists.deleted_at IS NULL),
+    title, notes, priority, due_date, due_time, repeat, tags, done_at";
+
+/// Neither deleted nor a next task that unticking took back.
+const SHOWN: &str = "deleted_at IS NULL AND withdrawn_at IS NULL";
 
 fn text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::Text)
@@ -68,6 +73,8 @@ fn fields(data: &TaskData) -> [(&'static str, Value); 8] {
 fn read(row: &Row<'_>) -> rusqlite::Result<Task> {
     let parse = |column: usize| -> rusqlite::Result<Option<String>> { row.get(column) };
     let tags: String = row.get(8)?;
+    // A merge can keep a time or a repeat whose date another change removed.
+    let due_date: Option<Date> = parse(5)?.and_then(|d| d.parse().ok());
     Ok(Task {
         id: row.get(0)?,
         data: TaskData {
@@ -75,9 +82,13 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Task> {
             title: row.get(2)?,
             notes: row.get(3)?,
             priority: Priority::from_number(row.get(4)?),
-            due_date: parse(5)?.and_then(|d| d.parse().ok()),
-            due_time: parse(6)?.and_then(|t| t.parse().ok()),
-            repeat: parse(7)?.and_then(|r| Repeat::from_code(&r)),
+            due_date,
+            due_time: parse(6)?
+                .filter(|_| due_date.is_some())
+                .and_then(|t| t.parse().ok()),
+            repeat: parse(7)?
+                .filter(|_| due_date.is_some())
+                .and_then(|r| Repeat::from_code(&r)),
             tags: serde_json::from_str(&tags).unwrap_or_default(),
         },
         done_at: row.get(9)?,
@@ -147,12 +158,12 @@ impl Store {
     }
 
     pub fn task(&self, id: &str) -> Result<Option<Task>> {
-        let sql = format!("SELECT {COLUMNS} FROM tasks WHERE id = ?1 AND deleted_at IS NULL");
+        let sql = format!("SELECT {COLUMNS} FROM tasks WHERE id = ?1 AND {SHOWN}");
         Ok(self.db.query_row(&sql, [id], read).optional()?)
     }
 
     fn select(&self, rest: &str, values: impl rusqlite::Params) -> Result<Vec<Task>> {
-        let sql = format!("SELECT {COLUMNS} FROM tasks WHERE deleted_at IS NULL AND {rest}");
+        let sql = format!("SELECT {COLUMNS} FROM tasks WHERE {SHOWN} AND {rest}");
         let mut query = self.db.prepare(&sql)?;
         let tasks = query.query_map(values, read)?;
         Ok(tasks.collect::<rusqlite::Result<_>>()?)
@@ -216,54 +227,98 @@ impl Store {
         if task.done_at.is_some() == done {
             return Ok(());
         }
+        // One stamp for the tick and for what it does to the next task, so a merge keeps both or
+        // neither.
+        let at = stamp(&tx)?;
         let done_at = if done {
-            Value::Integer(now_ms())
+            Value::Integer(at)
         } else {
             Value::Null
         };
-        write(&tx, &self.device, "tasks", id, &[("done_at", done_at)])?;
+        write_at(
+            &tx,
+            &self.device,
+            "tasks",
+            id,
+            &[("done_at", done_at)],
+            Stamp::person(at),
+        )?;
 
         if !done {
-            // Untouched: nothing changed since it was made or last brought back.
-            let untouched: Vec<String> = tx
+            // Untouched: no person has changed it.
+            let spawned: Vec<(String, bool)> = tx
                 .prepare(
-                    "SELECT id FROM tasks AS t
-                     WHERE spawned_from = ?1 AND deleted_at IS NULL AND done_at IS NULL
-                       AND NOT EXISTS (
-                           SELECT 1 FROM changes AS c WHERE c.entity_id = t.id AND c.at >
-                               (SELECT MAX(at) FROM changes
-                                WHERE entity_id = t.id AND field IN ('created_at', 'deleted_at')))",
+                    "SELECT id, done_at IS NULL AND NOT EXISTS (
+                         SELECT 1 FROM changes AS c WHERE c.entity_id = t.id AND c.derived = 0
+                         AND c.field IN ('list_id', 'title', 'notes', 'priority', 'due_date',
+                                         'due_time', 'repeat', 'tags', 'done_at'))
+                     FROM tasks AS t
+                     WHERE spawned_from = ?1 AND deleted_at IS NULL AND withdrawn_at IS NULL",
                 )?
-                .query_map([id], |row| row.get(0))?
+                .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            for next in untouched {
-                let gone = [("deleted_at", Value::Integer(now_ms()))];
-                write(&tx, &self.device, "tasks", &next, &gone)?;
+            for (next, untouched) in spawned {
+                let gone = if untouched {
+                    Value::Integer(at)
+                } else {
+                    Value::Null
+                };
+                write_at(
+                    &tx,
+                    &self.device,
+                    "tasks",
+                    &next,
+                    &[("withdrawn_at", gone)],
+                    Stamp::always(at),
+                )?;
             }
         } else if let (Some(repeat), Some(due)) = (task.data.repeat, task.data.due_date) {
             // From the ticked task alone, so two devices make the same next one.
             let next_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes()).to_string();
-            let deleted: Option<bool> = tx
+            let found: Option<(bool, bool)> = tx
                 .query_row(
-                    "SELECT deleted_at IS NOT NULL FROM tasks WHERE id = ?1",
+                    "SELECT deleted_at IS NOT NULL, withdrawn_at IS NOT NULL
+                     FROM tasks WHERE id = ?1",
                     params![next_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            // A live one is left as it is.
-            if deleted != Some(false) {
-                let data = TaskData {
-                    due_date: Some(repeat.next(due, today)),
-                    ..task.data
-                };
-                let mut all = fields(&data).to_vec();
-                if deleted.is_some() {
-                    all.push(("deleted_at", Value::Null));
-                } else {
+            // Deleted by a person: it stays deleted.
+            if !matches!(found, Some((true, _))) {
+                // A live one is left as it is.
+                if !matches!(found, Some((false, false))) {
+                    let data = TaskData {
+                        due_date: Some(repeat.next(due, today)),
+                        ..task.data
+                    };
+                    // The values are as old as what they were copied from.
+                    let copied: i64 = tx.query_row(
+                        "SELECT IFNULL(MAX(at), 0) FROM changes WHERE entity_id = ?1
+                         AND field IN ('list_id', 'title', 'notes', 'priority', 'due_date',
+                                       'due_time', 'repeat', 'tags')",
+                        [id],
+                        |row| row.get(0),
+                    )?;
+                    let mut all = fields(&data).to_vec();
                     all.push(("spawned_from", Value::Text(id.to_owned())));
-                    all.push(("created_at", Value::Integer(now_ms())));
+                    all.push(("created_at", Value::Integer(copied)));
+                    write_at(
+                        &tx,
+                        &self.device,
+                        "tasks",
+                        &next_id,
+                        &all,
+                        Stamp::derived(copied),
+                    )?;
                 }
-                write(&tx, &self.device, "tasks", &next_id, &all)?;
+                write_at(
+                    &tx,
+                    &self.device,
+                    "tasks",
+                    &next_id,
+                    &[("withdrawn_at", Value::Null)],
+                    Stamp::always(at),
+                )?;
             }
         }
         tx.commit()?;

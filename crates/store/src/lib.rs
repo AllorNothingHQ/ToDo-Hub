@@ -2,6 +2,7 @@
 //! changed field with its time and device, so that sync can be added without rewriting tables.
 
 mod accounts;
+mod sync;
 mod tasks;
 
 use std::path::Path;
@@ -11,17 +12,23 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
-pub use accounts::User;
+pub use accounts::{Device, User};
+pub use sync::{PROTOCOL, Record, SyncAnswer, SyncRequest};
 pub use tasks::{List, Task, TaskData};
 
 /// The migrations in order. Never change one that was released: add the next.
-const MIGRATIONS: [&str; 1] = [include_str!("../migrations/0001.sql")];
+const MIGRATIONS: [&str; 2] = [
+    include_str!("../migrations/0001.sql"),
+    include_str!("../migrations/0002.sql"),
+];
 
 #[derive(Debug)]
 pub enum Error {
     Database(rusqlite::Error),
     /// The file was written by a newer ToDo-Hub.
     TooNew(i64),
+    /// A record from another installation that cannot be stored.
+    BadRecord,
 }
 
 impl std::fmt::Display for Error {
@@ -32,6 +39,7 @@ impl std::fmt::Display for Error {
                 f,
                 "the database is at version {version}, which is newer than this program; update ToDo-Hub"
             ),
+            Self::BadRecord => write!(f, "a change that cannot be stored"),
         }
     }
 }
@@ -119,7 +127,8 @@ impl Store {
     /// The recorded values of one field, oldest first.
     pub fn history(&self, id: &str, field: &str) -> Result<Vec<Change>> {
         let mut query = self.db.prepare(
-            "SELECT value, at, device FROM changes WHERE entity_id = ?1 AND field = ?2 ORDER BY seq",
+            "SELECT value, at, device FROM changes WHERE entity_id = ?1 AND field = ?2
+             ORDER BY at, device, value",
         )?;
         let changes = query.query_map([id, field], |row| {
             Ok(Change {
@@ -139,6 +148,24 @@ impl Store {
     }
 }
 
+/// The time for the next change: this computer's clock, corrected towards the server's, and never
+/// the same or an older stamp than one already stored, even if a clock steps back.
+pub(crate) fn stamp(tx: &Transaction<'_>) -> Result<i64> {
+    let offset: i64 = tx
+        .query_row(
+            "SELECT value FROM settings WHERE name = 'clock_offset'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(0);
+    let last: i64 = tx.query_row("SELECT IFNULL(MAX(at), 0) FROM changes", [], |row| {
+        row.get(0)
+    })?;
+    Ok(now_ms().saturating_add(offset).max(last.saturating_add(1)))
+}
+
 /// Sets fields of one synced row, creating the row if needed. Unchanged values are not recorded.
 /// `table` and the field names come from this crate only, never from input.
 pub(crate) fn write(
@@ -148,34 +175,86 @@ pub(crate) fn write(
     id: &str,
     fields: &[(&'static str, Value)],
 ) -> Result<()> {
+    let at = stamp(tx)?;
+    write_at(tx, device, table, id, fields, Stamp::person(at))
+}
+
+/// How a change is recorded.
+#[derive(Clone, Copy)]
+pub(crate) struct Stamp {
+    at: i64,
+    /// The program made the value: a person's change wins over it.
+    derived: bool,
+    /// Record it even if the value stays the same, so that it wins over an older one elsewhere.
+    always: bool,
+}
+
+impl Stamp {
+    pub(crate) fn person(at: i64) -> Self {
+        Self {
+            at,
+            derived: false,
+            always: false,
+        }
+    }
+
+    pub(crate) fn derived(at: i64) -> Self {
+        Self {
+            derived: true,
+            ..Self::person(at)
+        }
+    }
+
+    pub(crate) fn always(at: i64) -> Self {
+        Self {
+            always: true,
+            ..Self::person(at)
+        }
+    }
+}
+
+pub(crate) fn write_at(
+    tx: &Transaction<'_>,
+    device: &str,
+    table: &'static str,
+    id: &str,
+    fields: &[(&'static str, Value)],
+    stamp: Stamp,
+) -> Result<()> {
     let created = tx.execute(
         &format!("INSERT OR IGNORE INTO {table} (id) VALUES (?1)"),
         [id],
     )? == 1;
-    // Never the same or an older stamp twice, even if the clock steps back.
-    let last: i64 = tx.query_row("SELECT IFNULL(MAX(at), 0) FROM changes", [], |row| {
-        row.get(0)
-    })?;
-    let at = now_ms().max(last + 1);
     for (field, value) in fields {
-        let changed = tx.execute(
-            &format!("UPDATE {table} SET {field} = ?2 WHERE id = ?1 AND {field} IS NOT ?2"),
+        let same: bool = tx.query_row(
+            &format!("SELECT {field} IS ?2 FROM {table} WHERE id = ?1"),
             params![id, value],
-        )? == 1;
-        if changed || created {
-            let json = match value {
-                Value::Null => serde_json::Value::Null,
-                Value::Integer(number) => (*number).into(),
-                Value::Real(number) => (*number).into(),
-                Value::Text(text) => text.as_str().into(),
-                Value::Blob(bytes) => bytes.as_slice().into(),
-            };
-            tx.execute(
-                "INSERT INTO changes (entity, entity_id, field, value, at, device)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![table, id, field, json.to_string(), at, device],
-            )?;
+            |row| row.get(0),
+        )?;
+        if same && !created && !stamp.always {
+            continue;
         }
+        let json = match value {
+            Value::Null => serde_json::Value::Null,
+            Value::Integer(number) => (*number).into(),
+            Value::Real(number) => (*number).into(),
+            Value::Text(text) => text.as_str().into(),
+            Value::Blob(bytes) => bytes.as_slice().into(),
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO changes (entity, entity_id, field, value, at, device, derived)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                table,
+                id,
+                field,
+                json.to_string(),
+                stamp.at,
+                device,
+                stamp.derived
+            ],
+        )?;
+        sync::settle(tx, table, id, field)?;
     }
     Ok(())
 }

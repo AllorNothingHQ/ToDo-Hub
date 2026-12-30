@@ -1,4 +1,4 @@
-//! The account and its sessions. Local to this server, never synced.
+//! The account, its sessions and the PCs that may sync. Local to this server, never synced.
 
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -11,6 +11,15 @@ pub struct User {
     pub username: String,
     /// Empty until the account is claimed.
     pub password_hash: String,
+}
+
+/// A PC that was connected for sync.
+#[derive(Debug, Clone)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
 }
 
 fn read(row: &Row<'_>) -> rusqlite::Result<User> {
@@ -39,6 +48,11 @@ impl Store {
         let sql =
             format!("{ACTIVE} AND role = 'admin' ORDER BY username <> ?1, created_at, id LIMIT 1");
         Ok(self.db.query_row(&sql, [preferred], read).optional()?)
+    }
+
+    /// The first account, claimed or not.
+    pub fn first_account(&self, preferred: &str) -> Result<Option<User>> {
+        self.first_user(preferred)
     }
 
     /// The first account, while it has no password.
@@ -75,7 +89,7 @@ impl Store {
         Ok(())
     }
 
-    /// Clears the first account's password and ends its sessions.
+    /// Clears the first account's password, ends its sessions and removes every connected PC.
     pub fn unclaim(&self, preferred: &str) -> Result<Option<String>> {
         let Some(user) = self.first_user(preferred)? else {
             return Ok(None);
@@ -86,6 +100,7 @@ impl Store {
             [&user.id],
         )?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&user.id])?;
+        tx.execute("DELETE FROM devices", [])?;
         tx.commit()?;
         Ok(Some(user.username))
     }
@@ -140,6 +155,43 @@ impl Store {
             "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
             [user_id, keep_hash],
         )?;
+        Ok(())
+    }
+
+    pub fn add_device(&self, name: &str, token_hash: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO devices (id, name, token_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![Uuid::now_v7().to_string(), name, token_hash, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// `true`: a connected PC has this token. Notes that it was just seen.
+    pub fn use_device(&self, token_hash: &str) -> Result<bool> {
+        let changed = self.db.execute(
+            "UPDATE devices SET last_used_at = ?2 WHERE token_hash = ?1",
+            params![token_hash, now_ms()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn devices(&self) -> Result<Vec<Device>> {
+        let mut query = self.db.prepare(
+            "SELECT id, name, created_at, last_used_at FROM devices ORDER BY created_at, id",
+        )?;
+        let devices = query.query_map([], |row| {
+            Ok(Device {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                last_used_at: row.get(3)?,
+            })
+        })?;
+        Ok(devices.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn remove_device(&self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM devices WHERE id = ?1", [id])?;
         Ok(())
     }
 }

@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use todo_hub_core::{Priority, Repeat, Unit, parse_quick, resolve_hashes};
 use todo_hub_store::TaskData;
 
@@ -97,17 +97,76 @@ pub async fn add_task(
     Ok(back(form.back.as_deref()).into_response())
 }
 
+/// The fields of the edit page as text, as the page shows them.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct EditValues {
+    pub title: String,
+    pub notes: String,
+    pub list: String,
+    pub tags: String,
+    pub priority: String,
+    pub date: String,
+    pub time: String,
+    pub every: String,
+    pub unit: String,
+}
+
+impl EditValues {
+    pub fn of(data: &TaskData) -> Self {
+        Self {
+            title: data.title.clone(),
+            notes: data.notes.clone(),
+            list: data.list_id.clone().unwrap_or_default(),
+            tags: data.tags.join(", "),
+            priority: data.priority.number().to_string(),
+            date: data.due_date.map(|d| d.to_string()).unwrap_or_default(),
+            time: data
+                .due_time
+                .map(|t| t.strftime("%H:%M").to_string())
+                .unwrap_or_default(),
+            every: data.repeat.map_or(1, |r| r.every).to_string(),
+            unit: data
+                .repeat
+                .map(|r| r.unit.word().to_owned())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Takes the current value for every field the page did not change, so that saving an old
+    /// page does not undo what arrived since it was opened.
+    fn keep_untouched(&mut self, shown: &Self, current: Self) {
+        self.notes = self.notes.replace("\r\n", "\n");
+        for (typed, shown, current) in [
+            (&mut self.title, &shown.title, current.title),
+            (&mut self.notes, &shown.notes, current.notes),
+            (&mut self.list, &shown.list, current.list),
+            (&mut self.tags, &shown.tags, current.tags),
+            (&mut self.priority, &shown.priority, current.priority),
+            (&mut self.date, &shown.date, current.date),
+            (&mut self.time, &shown.time, current.time),
+            (&mut self.every, &shown.every, current.every),
+            (&mut self.unit, &shown.unit, current.unit),
+        ] {
+            if typed == shown {
+                *typed = current;
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct EditForm {
     title: String,
     notes: String,
     list: String,
     tags: String,
-    priority: i64,
+    priority: String,
     date: String,
     time: String,
     every: String,
     unit: String,
+    /// What the page showed when it was opened, as JSON.
+    was: Option<String>,
     back: Option<String>,
 }
 
@@ -121,15 +180,29 @@ pub async fn edit_task(
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let day = today(&time_zone(&store)?);
-    let title = cut(&form.title, TITLE_LIMIT);
-    let repeat = Unit::from_word(&form.unit)
-        .and_then(|unit| Repeat::new(form.every.trim().parse().unwrap_or(1), unit));
-    let time = form
+    let mut values = EditValues {
+        title: form.title,
+        notes: form.notes,
+        list: form.list,
+        tags: form.tags,
+        priority: form.priority,
+        date: form.date,
+        time: form.time,
+        every: form.every,
+        unit: form.unit,
+    };
+    if let Some(shown) = form.was.and_then(|was| serde_json::from_str(&was).ok()) {
+        values.keep_untouched(&shown, EditValues::of(&task.data));
+    }
+    let title = cut(&values.title, TITLE_LIMIT);
+    let repeat = Unit::from_word(&values.unit)
+        .and_then(|unit| Repeat::new(values.every.trim().parse().unwrap_or(1), unit));
+    let time = values
         .time
         .get(..5)
         .and_then(|time| time.parse::<Time>().ok());
     // A time or a repeat without a date means today.
-    let date = form
+    let date = values
         .date
         .parse::<Date>()
         .ok()
@@ -152,18 +225,18 @@ pub async fn edit_task(
                 .lists()?
                 .into_iter()
                 .map(|list| list.id)
-                .find(|list| *list == form.list),
+                .find(|list| *list == values.list),
             title: if title.is_empty() {
                 task.data.title.clone()
             } else {
                 title
             },
-            notes: cut(&form.notes.replace("\r\n", "\n"), NOTES_LIMIT),
-            priority: Priority::from_number(form.priority),
+            notes: cut(&values.notes.replace("\r\n", "\n"), NOTES_LIMIT),
+            priority: Priority::from_number(values.priority.parse().unwrap_or_default()),
             due_date: date,
             due_time: time,
             repeat,
-            tags: tags(form.tags.split([',', ' ']).map(str::to_owned)),
+            tags: tags(values.tags.split([',', ' ']).map(str::to_owned)),
         },
     )?;
     Ok(back(form.back.as_deref()).into_response())
@@ -268,7 +341,7 @@ pub async fn save_settings(
     let zone = form.timezone.trim();
     if !zone.is_empty() && TimeZone::get(zone).is_err() {
         let message = "That time zone is not known. Pick one from the list, or leave it empty.";
-        let page = pages::settings(&app, &session.user, Some(message))?;
+        let page = pages::settings(&app, &session.user, pages::Notice::Text(message))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
     let theme = match form.theme.as_str() {
@@ -278,5 +351,58 @@ pub async fn save_settings(
     let store = app.store();
     store.set_setting("timezone", zone)?;
     store.set_setting("theme", theme)?;
+    Ok(Redirect::to("/settings").into_response())
+}
+
+pub async fn add_pc(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+) -> Result<Response, Failure> {
+    let code = app.new_pairing_code();
+    Ok(pages::settings(&app, &session.user, pages::Notice::Code(&code))?.into_response())
+}
+
+pub async fn remove_pc(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    app.store().remove_device(&id)?;
+    tracing::info!("a PC was removed");
+    Ok(Redirect::to("/settings").into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ConnectForm {
+    address: String,
+    code: String,
+    name: String,
+}
+
+pub async fn connect(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+    Form(form): Form<ConnectForm>,
+) -> Result<Response, Failure> {
+    let Some(link) = app.desktop.as_ref().map(|desktop| desktop.link.clone()) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let name = cut(&form.name, NAME_LIMIT);
+    let answer = tokio::task::spawn_blocking(move || {
+        link.connect(form.address.trim(), form.code.trim(), &name)
+    })
+    .await?;
+    match answer {
+        Ok(()) => Ok(Redirect::to("/settings").into_response()),
+        Err(problem) => {
+            let page = pages::settings(&app, &session.user, pages::Notice::Text(&problem))?;
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+        }
+    }
+}
+
+pub async fn disconnect(State(app): State<Arc<App>>) -> Result<Response, Failure> {
+    if let Some(desktop) = &app.desktop {
+        desktop.link.disconnect().map_err(anyhow::Error::msg)?;
+    }
     Ok(Redirect::to("/settings").into_response())
 }

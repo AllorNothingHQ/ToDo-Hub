@@ -1,0 +1,206 @@
+//! A window on the server code running inside this program, a tray icon, and sync. The server
+//! listens on this computer only and answers only this window (docs/sync.md).
+
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use aon_signin::new_token;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{Cookie, PageLoadEvent};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use todo_hub_server::{App, Config, Desktop, WINDOW_COOKIE};
+use todo_hub_sync::{Client, FileVault};
+
+const WINDOW: &str = "main";
+const LOG: &str = "desktop.log";
+const LOG_LIMIT: u64 = 1_000_000;
+
+pub fn run() {
+    let result = tauri::Builder::default()
+        // Must come first: a second start only brings up the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .setup(|app| start(app.handle()))
+        .on_window_event(|window, event| {
+            // Closing hides it: the tray keeps the app and its sync running.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        tracing::error!(%error, "ToDo-Hub stopped");
+        std::process::exit(1);
+    }
+}
+
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn log_to(folder: &Path) {
+    let path = folder.join(LOG);
+    let large = std::fs::metadata(&path).is_ok_and(|file| file.len() > LOG_LIMIT);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!large)
+        .write(true)
+        .truncate(large)
+        .open(path);
+    if let Ok(file) = file {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .init();
+    }
+}
+
+/// The server inside the app, and what the window needs to use it.
+struct Inside {
+    origin: Url,
+    key: String,
+    /// The setup code while the account is not claimed.
+    code: Arc<Mutex<String>>,
+}
+
+fn serve(config: Config) -> Result<Inside, Box<dyn std::error::Error>> {
+    let client = Arc::new(Client::open(
+        &config.data_dir,
+        Box::new(FileVault::new(&config.data_dir)),
+    )?);
+    let key = new_token("");
+    let code = Arc::new(Mutex::new(String::new()));
+    let shown = code.clone();
+    let app = App::open_desktop(
+        config,
+        // Only for this window; never in the log.
+        move |new| new.clone_into(&mut shown.lock().unwrap_or_else(PoisonError::into_inner)),
+        Desktop {
+            key: key.clone(),
+            link: client.clone(),
+        },
+    )?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+    let service = todo_hub_server::router(app).into_make_service_with_connect_info::<SocketAddr>();
+    tauri::async_runtime::spawn(async move {
+        let served = match tokio::net::TcpListener::from_std(listener) {
+            Ok(listener) => axum::serve(listener, service).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = served {
+            tracing::error!(%error, "the server inside the app stopped");
+        }
+    });
+    // Runs until the app exits.
+    drop(client.run());
+    Ok(Inside { origin, key, code })
+}
+
+fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    std::fs::create_dir_all(&config.data_dir)?;
+    log_to(&config.data_dir);
+    let web_data = config.data_dir.join("webview");
+    let inside = serve(config);
+    if let Err(error) = &inside {
+        tracing::error!(%error, "cannot start");
+    }
+
+    let blank = Url::parse("about:blank")?;
+    let origin = inside.as_ref().ok().map(|inside| inside.origin.origin());
+    let code = inside.as_ref().ok().map(|inside| inside.code.clone());
+    let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(blank));
+    // Development builds only: lets a test drive the real window.
+    #[cfg(debug_assertions)]
+    let builder = match std::env::var("TODOHUB_DEBUG_BROWSER_ARGS") {
+        // The first part is what the window uses anyway.
+        Ok(extra) => builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"
+        )),
+        Err(_) => builder,
+    };
+    let window = builder
+        .title("ToDo-Hub")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(360.0, 480.0)
+        // Its cookies and cache stay with the data, also in a test folder.
+        .data_directory(web_data)
+        // Nothing but our own pages.
+        .on_navigation(move |url| url.as_str() == "about:blank" || Some(url.origin()) == origin)
+        .on_page_load(move |window, page| {
+            // The sign-in spec lets a local window show the setup code.
+            if page.event() == PageLoadEvent::Finished
+                && page.url().path() == "/setup"
+                && let Some(code) = &code
+            {
+                let code = code.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                if code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    let _ = window.eval(format!(
+                        "const field = document.querySelector('input[name=code]'); \
+                         if (field) field.value = '{code}';"
+                    ));
+                }
+            }
+        })
+        .build()?;
+
+    let open = MenuItem::with_id(app, "open", "Open ToDo-Hub", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let mut tray = TrayIconBuilder::new()
+        .tooltip("ToDo-Hub")
+        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+
+    // The log already says why.
+    let inside = inside.ok();
+    // Setting a cookie from the main thread would wait for itself.
+    std::thread::spawn(move || {
+        let opened = match inside {
+            Some(inside) => {
+                let cookie = Cookie::build((WINDOW_COOKIE, inside.key))
+                    .domain("127.0.0.1")
+                    .path("/")
+                    .http_only(true)
+                    .build();
+                window
+                    .set_cookie(cookie)
+                    .and_then(|()| window.navigate(inside.origin))
+            }
+            None => window.eval(
+                "document.body.textContent = 'ToDo-Hub cannot start. \
+                 The file desktop.log in the data folder says why.';",
+            ),
+        };
+        if let Err(error) = opened {
+            tracing::error!(%error, "cannot open the window");
+        }
+    });
+    Ok(())
+}

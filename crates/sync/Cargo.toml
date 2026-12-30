@@ -1,0 +1,29 @@
+[package]
+name = "todo-hub-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+http = "1"
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+todo-hub-server = { path = "../server" }
+todo-hub-store = { path = "../store" }
+tracing = "0.1"
+ureq = { version = "3.4", default-features = false, features = ["json", "rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-dpapi = "0.2"
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3"
+todo-hub-core = { path = "../core" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

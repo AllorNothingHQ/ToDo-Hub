@@ -73,6 +73,14 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 - A button that deletes has red text and asks first.
 - Sign-in and first login are one narrow column without the sidebar.
 
+## Sync
+
+- Settings on a server has "PCs": one row per connected PC with its name and when it was last seen, a red-text "Remove" that asks first, and "Add a PC". The pairing code shows once, large, in a fixed-width font, with what to do with it.
+- Settings in the Windows app has "Sync": the fields to connect, or the server's address with its state and "Disconnect".
+- The app shows the state in one muted line at the foot of the sidebar: "Synced 10:42", "Server not reachable". A problem is in words, never color alone. Nothing shows while no server is connected.
+- A page reloads by itself when a change arrives from another computer, but never while something is being typed.
+- Earlier values of a to-do are closed under "Earlier values" on its edit page.
+
 ## Windows widget
 
 340px wide, same tokens. Overdue first, then today and the next two days. An empty day says "Nothing due". Shows when it last synced, and says so when the server cannot be reached.

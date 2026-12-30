@@ -129,3 +129,10 @@ nav.filters a.on { background: var(--accent-soft); color: var(--accent-soft-text
   .pair { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.side .sync { font-size: 12.5px; color: var(--muted); margin: 18px 10px 0; overflow-wrap: anywhere; }
+.code { display: block; font: 600 20px/1.6 ui-monospace, Consolas, monospace; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; }
+.message p { margin-bottom: 4px; }
+div.message, div.fields .message { margin: 0 0 12px; }
+.was { white-space: pre-line; overflow-wrap: anywhere; }
+.row > form { flex: none; align-self: center; }
+@media (max-width: 720px) { .side .sync { margin: 6px 10px 0; } }
