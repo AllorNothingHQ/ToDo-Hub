@@ -4452,7 +4452,6 @@ name = "todo-hub-desktop"
 version = "0.0.1"
 dependencies = [
  "aon-signin",
- "axum",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4490,8 +4489,11 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "data-encoding",
+ "futures-util",
  "getrandom 0.4.4",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff",
  "maud",
  "serde",
@@ -4503,6 +4505,7 @@ dependencies = [
  "todo-hub-store",
  "tokio",
  "tower",
+ "tower-service",
  "tracing",
  "tracing-subscriber",
 ]

@@ -23,7 +23,6 @@ test = false
 
 [target.'cfg(windows)'.dependencies]
 aon-signin = { path = "../aon-signin" }
-axum = "0.8"
 tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-single-instance = "2.5"

@@ -10,10 +10,12 @@ mod google;
 pub mod handover;
 mod mail;
 mod mail_pages;
+mod net;
 mod notes;
 mod pages;
 
 pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, WINDOW_COOKIE};
+pub use net::{Limits, serve_router};
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -267,8 +269,7 @@ fn asset(kind: &'static str, content: &'static str) -> Response {
         .into_response()
 }
 
-/// Builds every route the server answers. Serve it with the peer address:
-/// `into_make_service_with_connect_info::<SocketAddr>()`.
+/// Builds every route the server answers. [`serve`] gives it the peer address it needs.
 pub fn router(app: Arc<App>) -> Router {
     // Everything added here needs a sign-in.
     let signed_in = Router::new()
@@ -394,6 +395,15 @@ pub fn address_from_env() -> anyhow::Result<SocketAddr> {
     };
     text.parse()
         .with_context(|| format!("TODOHUB_ADDR must look like {DEFAULT_ADDRESS}, not {text:?}"))
+}
+
+/// Answers on `listener` with the usual limits until `stop` is done.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    app: Arc<App>,
+    stop: impl Future<Output = ()>,
+) -> std::io::Result<()> {
+    serve_router(listener, router(app), Limits::default(), stop).await
 }
 
 /// Asks the running server on this computer whether it is healthy.

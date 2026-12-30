@@ -118,15 +118,13 @@ impl Server {
             .block_on(tokio::net::TcpListener::bind(self.address))
             .unwrap();
         self.address = listener.local_addr().unwrap();
-        let service =
-            todo_hub_server::router(app).into_make_service_with_connect_info::<SocketAddr>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         self.stop = Some(stop);
         self.running = Some(self.runtime.spawn(async move {
-            axum::serve(listener, service)
-                .with_graceful_shutdown(async move {
-                    let _ = stopped.await;
-                })
+            let stopped = async move {
+                let _ = stopped.await;
+            };
+            todo_hub_server::serve(listener, app, stopped)
                 .await
                 .unwrap();
         }));

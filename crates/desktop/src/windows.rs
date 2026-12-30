@@ -1,7 +1,7 @@
 //! A window on the server code running inside this program, a tray icon, and sync. The server
 //! listens on this computer only and answers only this window (docs/sync.md).
 
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -141,10 +141,9 @@ fn serve(config: Config, picker: Picker) -> Result<Inside, Box<dyn std::error::E
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
-    let service = todo_hub_server::router(app).into_make_service_with_connect_info::<SocketAddr>();
     tauri::async_runtime::spawn(async move {
         let served = match tokio::net::TcpListener::from_std(listener) {
-            Ok(listener) => axum::serve(listener, service).await,
+            Ok(listener) => todo_hub_server::serve(listener, app, std::future::pending()).await,
             Err(error) => Err(error),
         };
         if let Err(error) = served {
