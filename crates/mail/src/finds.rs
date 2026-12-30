@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use jiff::ToSpan as _;
 use serde::{Deserialize, Serialize};
 use todo_hub_calendars::{Change, Instance, Record, When};
 use uuid::Uuid;
@@ -12,6 +13,8 @@ use uuid::Uuid;
 pub const PER_SENDER: usize = 20;
 /// The same for all senders of one mailbox together: a sender's address is easy to invent.
 pub const PER_MAILBOX: usize = 100;
+/// Finds kept of one mailbox. Beyond it, past ones are dropped and no new one is taken.
+pub const KEPT: usize = 1000;
 /// Finds of one sender that may wait for review at a time.
 const WAITING_PER_SENDER: usize = 10;
 /// Finds of one mailbox that may wait for review at a time.
@@ -133,6 +136,69 @@ fn starts_on(find: &Find) -> Option<jiff::civil::Date> {
     }
 }
 
+/// Whether a record can still show on `today` or later. It looks at the dates and at when a
+/// series ends without working the series out, so that asking is cheap.
+pub fn still_coming(record: &Record, today: jiff::civil::Date) -> bool {
+    let first_day = |when: &When| match when {
+        When::Day(day) => *day,
+        When::At { local, .. } => local.date(),
+    };
+    let ends_late = |instance: &Instance| {
+        let days = match instance.start {
+            When::Day(_) => instance.length.saturating_sub(1),
+            When::At { .. } => instance.length / 86_400 + 1,
+        };
+        first_day(&instance.start)
+            .checked_add(days.clamp(0, 3660).days())
+            .is_ok_and(|last| last >= today)
+    };
+    let endless = record.rules.iter().any(|rule| {
+        let rule = rule.to_ascii_uppercase();
+        let until = rule
+            .split_once("UNTIL=")
+            .and_then(|(_, rest)| rest.get(..8))
+            .and_then(|day| jiff::civil::Date::strptime("%Y%m%d", day).ok());
+        until.is_none_or(|until| until >= today)
+    });
+    record
+        .main
+        .as_ref()
+        .is_some_and(|main| endless || ends_late(main))
+        || record.extra.iter().any(|when| first_day(when) >= today)
+        || record
+            .changes
+            .iter()
+            .any(|change| change.to.as_ref().is_some_and(ends_late))
+}
+
+/// Whether one more appointment to come may show without being asked. `id` is the find it is
+/// for, which does not count against itself.
+fn fits(
+    all: &BTreeMap<String, Find>,
+    id: &str,
+    new: &Find,
+    record: &Record,
+    today: jiff::civil::Date,
+) -> bool {
+    if !still_coming(record, today) {
+        return true;
+    }
+    let coming: Vec<&Find> = all
+        .iter()
+        .filter(|(other, f)| {
+            *other != id && f.state == State::Shown && still_coming(&f.record, today)
+        })
+        .map(|(_, f)| f)
+        .collect();
+    coming.len() < PER_MAILBOX
+        && coming.iter().filter(|f| f.sender == new.sender).count() < PER_SENDER
+}
+
+/// Whether this one is already among those that came by themselves.
+fn counted(old: &Find, today: jiff::civil::Date) -> bool {
+    old.state == State::Shown && still_coming(&old.record, today)
+}
+
 /// Keeps what waits for the person, within the limits.
 fn waits(
     mailbox: &str,
@@ -203,6 +269,12 @@ pub fn merge(
             if new.sequence < old.sequence {
                 return Vec::new();
             }
+            if old.state == State::Shown
+                && !counted(old, today)
+                && !fits(all, &series, old, &changed, today)
+            {
+                return waits(mailbox, all, Some(series), new);
+            }
             let mut old = old.clone();
             old.record = changed;
             return vec![(series, old)];
@@ -213,16 +285,15 @@ pub fn merge(
         if new.cancels {
             return Vec::new();
         }
-        if new.state == State::Shown {
-            let coming: Vec<&Find> = all
-                .values()
-                .filter(|f| f.state == State::Shown && starts_on(f).is_some_and(|day| day >= today))
-                .collect();
-            let full = coming.len() >= PER_MAILBOX
-                || coming.iter().filter(|f| f.sender == new.sender).count() >= PER_SENDER;
-            if full && starts_on(&new).is_some_and(|day| day >= today) {
-                return waits(mailbox, all, None, new);
-            }
+        let kept = all
+            .values()
+            .filter(|f| f.state == State::Cancelled || still_coming(&f.record, today))
+            .count();
+        if kept >= KEPT {
+            return Vec::new();
+        }
+        if new.state == State::Shown && !fits(all, &id, &new, &new.record, today) {
+            return waits(mailbox, all, None, new);
         }
         if new.state == State::Review {
             let pending = all.values().filter(|f| f.state == State::Review);
@@ -268,6 +339,7 @@ pub fn merge(
         state => state,
     };
     new.found_at = old.found_at;
+    let asked = new.clone();
     // Changed single dates stay, unless the new version says otherwise.
     if old.record.rules == new.record.rules {
         for change in &old.record.changes {
@@ -275,6 +347,13 @@ pub fn merge(
                 new.record.changes.push(change.clone());
             }
         }
+    }
+    // A moved or revived appointment counts like a new one.
+    if new.state == State::Shown
+        && !counted(old, today)
+        && !fits(all, &id, &new, &new.record, today)
+    {
+        return waits(mailbox, all, Some(id), asked);
     }
     vec![(id, new)]
 }

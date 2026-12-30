@@ -328,6 +328,20 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets finds, to keep their number bounded.
+    pub fn drop_mail_finds(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let tx = self.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM mail_finds WHERE id = ?1", [id])?;
+        }
+        changed(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn mail_finds(&self) -> Result<Vec<MailFind>> {
         let mut query = self
             .db

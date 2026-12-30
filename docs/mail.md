@@ -48,7 +48,7 @@ Anybody can send a mail.
 
 - A later mail changes or cancels an appointment only if it has the same identifier, a newer version and the same organizer, and comes from the same sender. Otherwise it waits on the Review screen, marked "Changes" or "Cancels". The sender is what the mail says it is: a forged sender address that your provider lets through passes this check.
 - A mail never changes an appointment from a linked calendar, or one from another mailbox.
-- To keep calendar spam out, one sender adds at most 20 coming appointments on their own, and all senders of a mailbox together at most 100. What is beyond that waits for review: at most 10 per sender and 200 per mailbox. Gmail's and iCloud's spam folders are not read unless you list them under Settings.
+- To keep calendar spam out, one sender adds at most 20 coming appointments on their own, and all senders of a mailbox together at most 100. What is beyond that waits for review: at most 10 per sender and 200 per mailbox. Of one mailbox at most 1,000 finds are kept; past ones make room for new ones. Gmail's and iCloud's spam folders are not read unless you list them under Settings.
 - Of a mail, only the first 2 MB are read, with limits on parts, nesting, repeats, finds per mail and time.
 - Text from a mail is shown as text. Nothing is loaded from the network because of a mail. A link is offered only if it is `http` or `https`, with the host it leads to.
 

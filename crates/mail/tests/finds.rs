@@ -319,3 +319,66 @@ fn two_senders_in_one_mail_are_not_trusted() {
     mail.take(&both);
     assert_eq!(mail.titles(), ["Planning"]);
 }
+
+/// An invitation that began yesterday and goes on every day.
+fn endless(from: &str, uid: &str) -> String {
+    let start = day(-1).strftime("%Y%m%d").to_string();
+    let coming = day(3).strftime("%Y%m%d").to_string();
+    invitation(from, uid, "Win big", 3, 0, "REQUEST").replace(
+        &format!("DTSTART:{coming}T090000"),
+        &format!("RRULE:FREQ=DAILY\r\nDTSTART:{start}T090000"),
+    )
+}
+
+#[test]
+fn a_series_that_began_in_the_past_counts_against_the_limit() {
+    let mut mail = Mailbox::default();
+    for number in 0..PER_SENDER + 5 {
+        let text = endless(MALLORY, &format!("e{number}"));
+        assert!(text.contains("RRULE"), "{text}");
+        mail.take(&text);
+    }
+    assert_eq!(mail.shows().len(), PER_SENDER);
+}
+
+#[test]
+fn moving_past_invitations_into_the_future_does_not_pass_the_limit() {
+    let mut mail = Mailbox::default();
+    for number in 0..PER_SENDER + 5 {
+        mail.take(&invitation(
+            MALLORY,
+            &format!("p{number}"),
+            "Old",
+            -3,
+            0,
+            "REQUEST",
+        ));
+    }
+    for number in 0..PER_SENDER + 5 {
+        mail.take(&invitation(
+            MALLORY,
+            &format!("p{number}"),
+            "New",
+            3,
+            1,
+            "REQUEST",
+        ));
+    }
+    let coming = mail.titles().iter().filter(|t| *t == "New").count();
+    assert_eq!(coming, PER_SENDER);
+}
+
+#[test]
+fn tomorrow_is_counted_from_the_senders_own_day() {
+    // Sent late in the evening, far west of Greenwich.
+    let sent = day(0).strftime("%d %b %Y").to_string();
+    let mail = letter("a@example.org", "Dinner", "Dinner tomorrow at 19:00.");
+    let start = mail.find("Date: ").expect("a date") + 6;
+    let end = start + mail[start..].find("\r\n").unwrap();
+    let mail = format!("{}{sent} 23:30:00 -1100{}", &mail[..start], &mail[end..]);
+    let now = jiff::Timestamp::now().as_millisecond() + 2 * 86_400_000;
+    let found = read(mail.as_bytes(), now);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let start = format!("{:?}", found[0].instance().unwrap().start);
+    assert!(start.contains(&day(1).to_string()), "{start}");
+}

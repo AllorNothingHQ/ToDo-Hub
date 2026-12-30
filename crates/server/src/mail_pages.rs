@@ -1,7 +1,9 @@
 //! The Review screen, the mail parts of Accounts and Settings. All words from a mail are shown
 //! as text.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Form, Path, State};
 use axum::http::StatusCode;
@@ -13,7 +15,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 use todo_hub_calendars::occurrences;
 use todo_hub_core::long_day_words;
-use todo_hub_mail::{Find, Kind, review, shown};
+use todo_hub_mail::{Find, Kind, review, shown, still_coming};
 use todo_hub_store::{CalendarAccount, MailAccount, MailChoice, Store};
 
 use crate::calendar_pages::{accounts, host};
@@ -41,8 +43,32 @@ struct When {
     link: Option<String>,
 }
 
-/// The first time a record shows from `today` on.
-fn when(record: &todo_hub_calendars::Record, today: Date, zone: &TimeZone) -> Option<When> {
+/// What a page spends on working out series, however many finds there are.
+const EXPAND: Duration = Duration::from_millis(500);
+
+/// The first time a record shows from `today` on. After `until`, a series shows as it was
+/// first written rather than being worked out.
+fn when(
+    record: &todo_hub_calendars::Record,
+    today: Date,
+    zone: &TimeZone,
+    until: Instant,
+) -> Option<When> {
+    if !record.rules.is_empty() && Instant::now() >= until {
+        return record.main.as_ref().map(|main| {
+            let (day, time) = match &main.start {
+                todo_hub_calendars::When::Day(day) => (*day, None),
+                todo_hub_calendars::When::At { local, .. } => (local.date(), Some(local.time())),
+            };
+            When {
+                day,
+                time,
+                title: main.title.clone(),
+                place: main.place.clone(),
+                link: main.link.clone(),
+            }
+        });
+    }
     let to = today.saturating_add(600.days());
     occurrences(record, today, to, zone)
         .into_iter()
@@ -62,8 +88,9 @@ fn cancelled(
     target: &todo_hub_calendars::Record,
     today: Date,
     zone: &TimeZone,
+    until: Instant,
 ) -> Option<When> {
-    let mut at = when(target, today, zone)?;
+    let mut at = when(target, today, zone, until)?;
     // One date of a series.
     match &find.date {
         Some(todo_hub_calendars::When::Day(day)) => (at.day, at.time) = (*day, None),
@@ -80,6 +107,7 @@ fn cancelled(
 fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(Item, When)>> {
     let kept = mail::finds(store)?;
     let linked = store.calendar_uids()?;
+    let until = Instant::now() + EXPAND;
     let mut items: Vec<(Item, When)> = Vec::new();
     for (id, find) in review(&kept.finds, &kept.choices) {
         if find.kind == Kind::Invite && find.target.is_none() && linked.contains(&find.key) {
@@ -87,8 +115,8 @@ fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(I
         }
         let target = find.target.as_ref().and_then(|id| kept.finds.get(id));
         let at = match target.filter(|_| find.cancels) {
-            Some(target) => cancelled(find, &target.record, today, zone),
-            None => when(&find.record, today, zone),
+            Some(target) => cancelled(find, &target.record, today, zone, until),
+            None => when(&find.record, today, zone, until),
         };
         let Some(at) = at else {
             continue;
@@ -121,8 +149,30 @@ fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(I
 }
 
 /// How many finds wait, for the sidebar.
-pub(crate) fn waiting_count(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<usize> {
-    Ok(waiting(store, today, zone)?.len())
+/// Every screen asks, so no series is worked out for it.
+pub(crate) fn waiting_count(store: &Store, today: Date) -> anyhow::Result<usize> {
+    let kept = mail::finds(store)?;
+    let linked = store.calendar_uids()?;
+    let mut seen = HashSet::new();
+    Ok(review(&kept.finds, &kept.choices)
+        .into_iter()
+        .filter(|(_, find)| {
+            find.kind != Kind::Invite || find.target.is_some() || !linked.contains(&find.key)
+        })
+        .filter(|(_, find)| {
+            let target = find.target.as_ref().and_then(|id| kept.finds.get(id));
+            let record = match target.filter(|_| find.cancels) {
+                Some(target) => &target.record,
+                None => &find.record,
+            };
+            still_coming(record, today)
+        })
+        // Finds that say the same show as one.
+        .filter(|(_, find)| {
+            let same = serde_json::to_string(&(&find.record, find.cancels)).unwrap_or_default();
+            seen.insert((find.key.clone(), find.sender.clone(), same))
+        })
+        .count())
 }
 
 /// What came without a click in the last seven days.
@@ -130,12 +180,13 @@ fn added(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(Ite
     let kept = mail::finds(store)?;
     let linked = store.calendar_uids()?;
     let since = Zoned::now().timestamp().as_millisecond() - RECENT_MS;
+    let until = Instant::now() + EXPAND;
     let mut items: Vec<(Item, When)> = shown(&kept.finds, &kept.choices)
         .into_iter()
         .filter(|s| came_by_itself(&s.find) && s.find.found_at >= since)
         .filter(|s| s.find.kind != Kind::Invite || !linked.contains(&s.key))
         .filter_map(|s| {
-            let at = when(&s.record, today, zone)?;
+            let at = when(&s.record, today, zone, until)?;
             let item = Item {
                 ids: s.ids,
                 record: s.record,
@@ -542,8 +593,12 @@ pub async fn remove(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    app.store().remove_mail_account(&id)?;
-    app.mailing.renewed(&id);
+    {
+        // Held across both, so that a read under way writes nothing after the removal.
+        let store = app.store();
+        store.remove_mail_account(&id)?;
+        app.mailing.renewed(&id);
+    }
     tracing::info!("a mailbox was removed");
     Ok(Redirect::to("/accounts").into_response())
 }

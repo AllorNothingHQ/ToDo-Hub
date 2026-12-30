@@ -51,7 +51,7 @@ impl View {
         let vault = notes::load(app)?;
         let store = app.store();
         let zone = time_zone(&store)?;
-        let review = crate::mail_pages::waiting_count(&store, today(&zone), &zone)?;
+        let review = crate::mail_pages::waiting_count(&store, today(&zone))?;
         Ok(Self {
             review,
             vault,

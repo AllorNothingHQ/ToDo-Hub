@@ -1,14 +1,16 @@
 //! Reading the mailboxes, keeping what was found, and what of it shows. Nothing of a mail but the
 //! sender, subject and message ID is kept, and none of those goes into the log. See docs/mail.md.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::panic::catch_unwind;
-use std::sync::Arc;
+use std::panic::{catch_unwind, set_hook, take_hook};
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use todo_hub_mail::{
-    Choice, Cursor, Error, Find, Session, Source, State, merge, read, read_folder, shown,
+    Choice, Cursor, Error, Find, KEPT, Session, Source, State, merge, read, read_folder, shown,
+    still_coming,
 };
 use todo_hub_store::{MAX_MAILBOXES, MailAccount, MailChoice, MailCursor, MailFind, Store};
 
@@ -25,6 +27,30 @@ const NOT_OPENED: &str =
 
 fn owner(account: &str) -> String {
     format!("mail-account:{account}")
+}
+
+thread_local! {
+    static READING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A mail that trips up the reader is passed over; it must not hold up the rest. What a panic
+/// says could quote the mail, so it does not reach the log.
+fn read_quietly(mail: &[u8], now: i64) -> Vec<Find> {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let others = take_hook();
+        set_hook(Box::new(move |info| {
+            if READING.get() {
+                tracing::warn!("a mail could not be read and was passed over");
+            } else {
+                others(info);
+            }
+        }));
+    });
+    READING.set(true);
+    let found = catch_unwind(|| read(mail, now));
+    READING.set(false);
+    found.unwrap_or_default()
 }
 
 /// What a decision is bound to, the same on every computer.
@@ -124,6 +150,24 @@ fn keep(
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    // Past finds, the longest known first, make room. What was decided about them stays.
+    let dropped = if mine.len() > KEPT {
+        let mut past: Vec<(&String, &Find)> = mine
+            .iter()
+            .filter(|(_, f)| f.state != State::Cancelled && !still_coming(&f.record, today))
+            .collect();
+        past.sort_by_key(|(_, f)| f.found_at);
+        past.into_iter()
+            .take(mine.len() - KEPT)
+            .map(|(id, _)| id.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let rows: Vec<MailFind> = rows
+        .into_iter()
+        .filter(|row| !dropped.contains(&row.id))
+        .collect();
     let cursor = MailCursor {
         validity: cursor.validity,
         last_uid: cursor.last_uid,
@@ -131,6 +175,7 @@ fn keep(
         checked_at: cursor.checked_at,
     };
     store.keep_mail(&account.id, folder, cursor, &rows)?;
+    store.drop_mail_finds(&dropped)?;
     Ok(())
 }
 
@@ -271,7 +316,7 @@ impl App {
                     // A mail that trips up the reader is passed over; it must not hold up the rest.
                     let found: Vec<Find> = mails
                         .iter()
-                        .flat_map(|mail| catch_unwind(|| read(mail, now)).unwrap_or_default())
+                        .flat_map(|mail| read_quietly(mail, now))
                         .collect();
                     let store = self.store();
                     if self.mailing.renewals(&account.id) != renewals {

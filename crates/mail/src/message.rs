@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{Timestamp, ToSpan as _};
 use mail_parser::{MessageParser, MessagePart};
 use todo_hub_calendars::{Instance, Record, When, invitations};
 
@@ -203,10 +203,22 @@ pub fn read(raw: &[u8], now: i64) -> Vec<Find> {
         .filter(|p| p.is_content_type("text", "plain") || p.content_type().is_none())
         .find_map(|p| part_text(&p, MAX_TEXT));
     let body = plain.unwrap_or(words);
-    let day: Date = Timestamp::from_millisecond(sent)
+    // "Tomorrow" is the sender's: the date as the mail writes it, in its own time zone.
+    let written = headers.date().and_then(|d| {
+        Date::new(
+            i16::try_from(d.year).ok()?,
+            i8::try_from(d.month).ok()?,
+            i8::try_from(d.day).ok()?,
+        )
+        .ok()
+    });
+    let arrived: Date = Timestamp::from_millisecond(now)
         .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned(jiff::tz::TimeZone::UTC)
         .date();
+    let day = written
+        .filter(|d| (1970..2100).contains(&d.year()) && *d <= arrived.saturating_add(1.days()))
+        .unwrap_or(arrived);
     let title = plain_subject(&subject);
     let title = if title.is_empty() {
         "Appointment"
