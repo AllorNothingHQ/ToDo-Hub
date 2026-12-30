@@ -113,6 +113,12 @@ fn column(entity: &str, field: &str) -> Option<(&'static str, &'static str, Kind
         ("dismissed_at", NumberOrNull),
     ];
     const CALENDAR_CHOICES: [(&str, Kind); 2] = [("shown", Number), ("color", Number)];
+    const MAIL_CHOICES: [(&str, Kind); 4] = [
+        ("choice", Text),
+        ("title", TextOrNull),
+        ("day", TextOrNull),
+        ("time", TextOrNull),
+    ];
     let (table, columns): (&'static str, &[(&'static str, Kind)]) = match entity {
         "lists" => ("lists", &LISTS),
         "tasks" => ("tasks", &TASKS),
@@ -120,6 +126,7 @@ fn column(entity: &str, field: &str) -> Option<(&'static str, &'static str, Kind
         "vault_tasks" => ("vault_tasks", &VAULT_TASKS),
         "vault_requests" => ("vault_requests", &VAULT_REQUESTS),
         "calendar_choices" => ("calendar_choices", &CALENDAR_CHOICES),
+        "mail_choices" => ("mail_choices", &MAIL_CHOICES),
         _ => return None,
     };
     let (name, kind) = columns.iter().find(|(name, _)| *name == field)?;
@@ -191,7 +198,7 @@ pub(crate) fn settle_stored(tx: &Transaction<'_>) -> Result<()> {
     let fields: Vec<(String, String, String)> = tx
         .prepare(
             "SELECT DISTINCT entity, entity_id, field FROM changes
-             WHERE entity LIKE 'vault%' OR entity = 'calendar_choices'",
+             WHERE entity LIKE 'vault%' OR entity IN ('calendar_choices', 'mail_choices')",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;

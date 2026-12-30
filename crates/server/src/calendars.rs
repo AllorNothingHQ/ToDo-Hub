@@ -26,6 +26,9 @@ const LOOK: Duration = Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(20);
 /// Appointments shown on one page, at most.
 const MAX_SHOWN: usize = 5000;
+/// The same for appointments from mail.
+const MAX_SHOWN_MAIL: usize = 1000;
+const EXPAND_FOR_MAIL: Duration = Duration::from_secs(1);
 /// The time one page spends on placing appointments, at most.
 const EXPAND_FOR: Duration = Duration::from_secs(2);
 const ADDRESS_LIMIT: usize = 254;
@@ -63,6 +66,7 @@ fn kept(found: Vec<Fetched>) -> Vec<FetchedCalendar> {
                 .map(|event| FetchedEvent {
                     href: event.href,
                     etag: event.etag,
+                    uid: event.uid,
                     record: event
                         .record
                         .and_then(|record| serde_json::to_string(&record).ok()),
@@ -152,19 +156,24 @@ pub(crate) struct Fetching {
 }
 
 impl Fetching {
+    /// Takes an account for reading, unless it is taken.
+    pub(crate) fn claim(&self, account: &str) -> bool {
+        lock(&self.busy).insert(account.to_owned())
+    }
+
     pub(crate) fn reads(&self, account: &str) -> bool {
         lock(&self.busy).contains(account)
     }
 
     /// Whether the account still has to wait before it is asked again.
-    fn held(&self, account: &str) -> bool {
+    pub(crate) fn held(&self, account: &str) -> bool {
         lock(&self.waits)
             .get(account)
             .is_some_and(|(until, _)| Instant::now() < *until)
     }
 
     /// Notes another "too many requests" and returns how long to wait now.
-    fn hold(&self, account: &str, asked: u32) -> Duration {
+    pub(crate) fn hold(&self, account: &str, asked: u32) -> Duration {
         let mut waits = lock(&self.waits);
         let tries = waits.get(account).map_or(0, |(_, tries)| *tries);
         let grown = FIRST_WAIT.saturating_mul(1u32 << tries.min(12));
@@ -175,23 +184,23 @@ impl Fetching {
         wait
     }
 
-    fn renewals(&self, account: &str) -> u64 {
+    pub(crate) fn renewals(&self, account: &str) -> u64 {
         lock(&self.renewals)
             .get(account)
             .copied()
             .unwrap_or_default()
     }
 
-    fn renewed(&self, account: &str) {
+    pub(crate) fn renewed(&self, account: &str) {
         *lock(&self.renewals).entry(account.to_owned()).or_default() += 1;
         self.release(account);
     }
 
-    fn release(&self, account: &str) {
+    pub(crate) fn release(&self, account: &str) {
         lock(&self.waits).remove(account);
     }
 
-    fn wait(&self, accounts: &[String], limit: Duration) {
+    pub(crate) fn wait(&self, accounts: &[String], limit: Duration) {
         let busy = lock(&self.busy);
         let _ = self
             .done
@@ -203,7 +212,7 @@ impl Fetching {
 }
 
 /// Lets go of an account, also if the fetch panics.
-struct Turn<'a>(&'a Fetching, String);
+pub(crate) struct Turn<'a>(pub &'a Fetching, pub String);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
@@ -241,8 +250,10 @@ impl App {
                 account.id.clone()
             })
             .collect();
+        let mail = self.start_mail(all)?;
         if all {
             self.fetching.wait(&started, WAIT);
+            self.mailing.wait(&mail, WAIT);
         }
         Ok(())
     }
@@ -456,19 +467,31 @@ impl App {
 pub struct Appointment {
     pub what: Occurrence,
     pub calendar: String,
+    /// The calendar's color; 0 for one from mail.
     pub color: i64,
+    /// Found in email: who sent it.
+    pub mail: Option<String>,
 }
 
 /// What is kept of the calendars that show, read from the database at once.
 pub struct Kept {
     calendars: Vec<CalendarInfo>,
     records: Vec<CalendarRecord>,
+    mail: Vec<todo_hub_mail::Shown>,
 }
 
 pub fn load(store: &Store) -> anyhow::Result<Kept> {
+    let mail = crate::mail::finds(store)?;
+    let linked = store.calendar_uids()?;
+    let mail = todo_hub_mail::shown(&mail.finds, &mail.choices)
+        .into_iter()
+        // An invitation that a linked calendar has is shown from there.
+        .filter(|s| s.find.kind != todo_hub_mail::Kind::Invite || !linked.contains(&s.key))
+        .collect();
     Ok(Kept {
         calendars: store.calendars()?,
         records: store.calendar_records()?,
+        mail,
     })
 }
 
@@ -496,6 +519,7 @@ pub fn appointments(kept: &Kept, from: Date, to: Date, zone: &TimeZone) -> Vec<A
                 what,
                 calendar: calendar.name.clone(),
                 color: calendar.color,
+                mail: None,
             });
         }
         if started.elapsed() >= EXPAND_FOR {
@@ -503,6 +527,7 @@ pub fn appointments(kept: &Kept, from: Date, to: Date, zone: &TimeZone) -> Vec<A
             break;
         }
     }
+    from_mail(&kept.mail, from, to, zone, &mut found);
     found.sort_by(|a, b| {
         (a.what.first, a.what.start, &a.what.title).cmp(&(
             b.what.first,
@@ -511,4 +536,41 @@ pub fn appointments(kept: &Kept, from: Date, to: Date, zone: &TimeZone) -> Vec<A
         ))
     });
     found
+}
+
+/// Adds what mail gave, within limits of its own, so that no mail can push a calendar's
+/// appointments off a page. One that is in a calendar already is left out.
+fn from_mail(
+    mail: &[todo_hub_mail::Shown],
+    from: Date,
+    to: Date,
+    zone: &TimeZone,
+    found: &mut Vec<Appointment>,
+) {
+    let started = Instant::now();
+    let key = |what: &Occurrence| (what.first, what.start, what.title.to_lowercase());
+    let calendars: HashSet<_> = found.iter().map(|a| key(&a.what)).collect();
+    let mut shown = 0;
+    for item in mail {
+        for what in occurrences(&item.record, from, to, zone) {
+            let days = what.first.max(from).until(what.last.min(to));
+            shown += days.map_or(1, |span| span.get_days().max(0) as usize + 1);
+            if shown > MAX_SHOWN_MAIL {
+                return;
+            }
+            if calendars.contains(&key(&what)) {
+                continue;
+            }
+            found.push(Appointment {
+                what,
+                calendar: "From email".to_owned(),
+                color: 0,
+                mail: Some(item.find.from_words().to_owned()),
+            });
+        }
+        if started.elapsed() >= EXPAND_FOR_MAIL {
+            tracing::warn!("too many repeats: some appointments from mail are left off this page");
+            return;
+        }
+    }
 }

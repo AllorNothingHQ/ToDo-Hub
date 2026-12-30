@@ -35,6 +35,10 @@ What we do differently from Todoist:
 
 Each linked calendar gets one of six: `--cal-1` blue, `--cal-2` green, `--cal-3` violet, `--cal-4` orange, `--cal-5` teal, `--cal-6` pink. They appear only as a 3px bar beside an appointment and as a dot in the calendar list. Text never takes these colors, and the calendar's name is always available in words.
 
+Appointments found in email take `--cal-mail` (ochre, `#8a6d00` light, `#e0c04a` dark), used the same way. They always carry the words "From email".
+
+The Review screen lists finds as rows: title, date and time, sender, then Add, Edit and Ignore. Words from a mail are text, never markup, and a link shows the host it leads to. Buttons of a row move under it at phone width.
+
 ## Fonts
 
 - `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`

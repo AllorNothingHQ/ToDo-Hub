@@ -10,6 +10,8 @@ use crate::zones;
 const MAX_LINES: usize = 40_000;
 const TITLE_LIMIT: usize = 500;
 const LINK_LIMIT: usize = 1000;
+const UID_LIMIT: usize = 1024;
+const MAX_INVITATIONS: usize = 10;
 const MAX_RULES: usize = 4;
 const MAX_RULE: usize = 500;
 const MAX_DATES: usize = 2000;
@@ -326,11 +328,29 @@ impl Event {
     }
 }
 
-/// The record of one resource, or `None` if there is nothing to show from it.
-pub fn parse(source: &str) -> Option<Record> {
+/// The UID of a resource's first appointment, or nothing.
+pub(crate) fn uid(source: &str) -> String {
+    let mut inside = false;
+    for line in lines(source) {
+        let Some(found) = property(&line) else {
+            continue;
+        };
+        let value = found.value.trim();
+        match found.name.as_str() {
+            "BEGIN" if value.eq_ignore_ascii_case("VEVENT") => inside = true,
+            "UID" if inside && value.len() <= UID_LIMIT => return value.to_owned(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// The events of a resource, with the zones it defines and its METHOD.
+fn read(source: &str) -> Option<(Vec<Event>, zones::Zones, String)> {
     let mut stack: Vec<String> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     let mut zones = zones::Zones::default();
+    let mut method = String::new();
     for line in lines(source) {
         let Some(found) = property(&line) else {
             continue;
@@ -353,6 +373,9 @@ pub fn parse(source: &str) -> Option<Record> {
                 stack.pop();
             }
             _ => match stack.last().map(String::as_str) {
+                Some("VCALENDAR") if found.name == "METHOD" => {
+                    method = found.value.trim().to_ascii_uppercase();
+                }
                 Some("VEVENT") => {
                     if let Some(event) = events.last_mut() {
                         if found.name == "UID" {
@@ -367,7 +390,31 @@ pub fn parse(source: &str) -> Option<Record> {
             },
         }
     }
+    Some((events, zones, method))
+}
 
+/// A series or single appointment with its own rules, from its first event without a
+/// RECURRENCE-ID.
+fn main_part(record: &mut Record, event: &Event, zones: &zones::Zones) {
+    record.main = event.instance(zones);
+    record.rules = event
+        .all("RRULE")
+        .map(|p| p.value.trim().to_owned())
+        .filter(|rule| rule.len() <= MAX_RULE)
+        .take(MAX_RULES)
+        .collect();
+    record.extra = event.all("RDATE").flat_map(|p| moments(p, zones)).collect();
+    record.skipped = event
+        .all("EXDATE")
+        .flat_map(|p| moments(p, zones))
+        .collect();
+    record.extra.truncate(MAX_DATES);
+    record.skipped.truncate(MAX_DATES);
+}
+
+/// The record of one resource, or `None` if there is nothing to show from it.
+pub fn parse(source: &str) -> Option<Record> {
+    let (events, zones, _) = read(source)?;
     // One resource holds one appointment with its changed dates.
     let uid = events.first()?.uid.clone();
     let mut record = Record::default();
@@ -386,25 +433,107 @@ pub fn parse(source: &str) -> Option<Record> {
             if event.cancelled() {
                 return None;
             }
-            record.main = event.instance(&zones);
-            record.rules = event
-                .all("RRULE")
-                .map(|p| p.value.trim().to_owned())
-                .filter(|rule| rule.len() <= MAX_RULE)
-                .take(MAX_RULES)
-                .collect();
-            record.extra = event
-                .all("RDATE")
-                .flat_map(|p| moments(p, &zones))
-                .collect();
-            record.skipped = event
-                .all("EXDATE")
-                .flat_map(|p| moments(p, &zones))
-                .collect();
-            record.extra.truncate(MAX_DATES);
-            record.skipped.truncate(MAX_DATES);
+            main_part(&mut record, event, &zones);
         }
     }
     let shows = record.main.is_some() || record.changes.iter().any(|c| c.to.is_some());
     shows.then_some(record)
+}
+
+/// What an invitation says about one appointment, or about one date of a series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub uid: String,
+    /// The one date of a series this is about. `None`: the whole appointment.
+    pub date: Option<When>,
+    pub sequence: i64,
+    /// `DTSTAMP`, so that two of one sequence can be told apart.
+    pub stamp: String,
+    /// The organizer's address in lower case.
+    pub organizer: String,
+    pub cancelled: bool,
+    /// Empty for a cancellation.
+    pub record: Record,
+}
+
+/// What the invitations in one resource ask for. Answers from guests and counter proposals are
+/// not invitations.
+pub fn invitations(source: &str) -> Vec<Invitation> {
+    let Some((events, zones, method)) = read(source) else {
+        return Vec::new();
+    };
+    if !matches!(
+        method.as_str(),
+        "" | "REQUEST" | "PUBLISH" | "CANCEL" | "ADD"
+    ) {
+        return Vec::new();
+    }
+    let mut found: Vec<Invitation> = Vec::new();
+    // Whole appointments first, so that their changed dates join them.
+    let (dates, whole): (Vec<&Event>, Vec<&Event>) = events
+        .iter()
+        .partition(|event| event.get("RECURRENCE-ID").is_some());
+    for event in whole.into_iter().chain(dates) {
+        let uid = event.uid.trim();
+        if uid.is_empty() || uid.len() > UID_LIMIT {
+            continue;
+        }
+        let cancelled = method == "CANCEL" || event.cancelled();
+        let date = event
+            .get("RECURRENCE-ID")
+            .and_then(|p| moments(p, &zones).into_iter().next());
+        if let (Some(at), Some(known)) = (
+            &date,
+            found.iter_mut().find(|i| i.uid == uid && i.date.is_none()),
+        ) {
+            if !known.cancelled {
+                let to = if cancelled {
+                    None
+                } else {
+                    event.instance(&zones)
+                };
+                known.record.changes.push(Change { at: at.clone(), to });
+            }
+            continue;
+        }
+        if found.len() >= MAX_INVITATIONS || found.iter().any(|i| i.uid == uid && i.date == date) {
+            continue;
+        }
+        let mut record = Record::default();
+        if !cancelled {
+            match &date {
+                Some(at) => {
+                    let Some(to) = event.instance(&zones) else {
+                        continue;
+                    };
+                    record.changes.push(Change {
+                        at: at.clone(),
+                        to: Some(to),
+                    });
+                }
+                None => {
+                    main_part(&mut record, event, &zones);
+                    if record.main.is_none() {
+                        continue;
+                    }
+                }
+            }
+        }
+        let value = |name: &str| event.get(name).map_or("", |p| p.value.trim());
+        found.push(Invitation {
+            uid: uid.to_owned(),
+            date,
+            sequence: value("SEQUENCE").parse().unwrap_or(0),
+            stamp: value("DTSTAMP").chars().take(32).collect(),
+            organizer: value("ORGANIZER")
+                .to_ascii_lowercase()
+                .trim_start_matches("mailto:")
+                .chars()
+                .take(320)
+                .collect(),
+            cancelled,
+            record,
+        });
+    }
+    found
 }

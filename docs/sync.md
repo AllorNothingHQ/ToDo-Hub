@@ -99,3 +99,5 @@ Protection of the data on the PC is your Windows account: who can read your file
 ## Calendars
 
 Appointments are not change records. The sync answer says what revision of them the server has, and the PC fetches them all when it differs: `GET /api/calendars`. Only which calendars show, and their colors (`calendar_choices`), are records. See [calendars.md](calendars.md).
+
+Mailboxes (without passwords) and what was found in them come the same way. What a person decided about a find (`mail_choices`: added, ignored, or a title, day and time they wrote) is a record. See [mail.md](mail.md).

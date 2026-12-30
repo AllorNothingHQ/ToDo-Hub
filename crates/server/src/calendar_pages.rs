@@ -44,18 +44,39 @@ fn covers(a: &Appointment, day: Date) -> bool {
     a.what.first <= day && day <= a.what.last
 }
 
+/// The class that gives an appointment its bar.
+fn color(a: &Appointment) -> String {
+    if a.mail.is_some() {
+        "cal-mail".to_owned()
+    } else {
+        format!("cal-{}", a.color)
+    }
+}
+
+/// Where a link leads, so that it can be seen before it is opened.
+pub fn host(link: &str) -> String {
+    link.split_once("//")
+        .map_or(link, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .and_then(|authority| authority.rsplit('@').next())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// One appointment in a list: its time where a to-do has its tick box.
 pub fn row(a: &Appointment, day: Date) -> Html {
     html! {
         li.row.appointment {
-            span class={ "when cal-" (a.color) } { (time_on(a, day)) }
+            span class={ "when " (color(a)) } { (time_on(a, day)) }
             div.body {
                 div.title { @if a.what.title.is_empty() { "(No title)" } @else { (a.what.title) } }
                 div.meta {
                     @if !a.what.place.is_empty() { span { (a.what.place) } }
                     span { (a.calendar) }
+                    @if let Some(from) = &a.mail { span { (from) } }
                     @if let Some(link) = &a.what.link {
-                        a href=(link) rel="noreferrer noopener" { "Open link" }
+                        a href=(link) rel="noreferrer noopener" { "Open link (" (host(link)) ")" }
                     }
                 }
             }
@@ -120,7 +141,7 @@ fn days<'a>(view: &'a View, found: &'a [Appointment], from: Date, to: Date) -> V
 fn lines(view: &View, day: &Day<'_>, limit: usize) -> Html {
     html! {
         @for a in day.appointments.iter().take(limit) {
-            span class={ "item event cal-" (a.color) } {
+            span class={ "item event " (color(a)) } {
                 @if let Some(start) = a.what.start.filter(|_| day.day == a.what.first) {
                     b { (start.strftime("%H:%M").to_string()) } " "
                 }
@@ -211,7 +232,7 @@ fn month_grid(view: &View, days: &[Day<'_>], chosen: Date) -> Html {
                                     }
                                 }
                                 div.dots aria-hidden="true" {
-                                    @for a in day.appointments.iter().take(CELL) { i class={ "dot cal-" (a.color) } {} }
+                                    @for a in day.appointments.iter().take(CELL) { i class={ "dot " (color(a)) } {} }
                                     @if !day.tasks.is_empty() || !day.vault.is_empty() { i.dot.todo {} }
                                 }
                             }
@@ -311,7 +332,7 @@ pub async fn calendar_page(
                 }
             },
         }
-        @if app.store().calendar_accounts()?.is_empty() {
+        @if app.store().calendar_accounts()?.is_empty() && app.store().mail_accounts()?.is_empty() {
             p.hint { "Only due dates show so far. " a href="/accounts" { "Add an account" } " to see appointments." }
         }
     };
@@ -446,6 +467,7 @@ fn waiting_part(app: &App) -> Html {
 fn account_part(
     view: &View,
     reading: bool,
+    email: Html,
     account: &CalendarAccount,
     calendars: &[CalendarInfo],
     connected: bool,
@@ -487,6 +509,7 @@ fn account_part(
                 p.muted { "Removing keeps ToDo-Hub's access listed at Google. "
                     a href="https://myaccount.google.com/permissions" rel="noreferrer noopener" { "Your Google account's connections" } "." }
             }
+            (email)
             ul {
                 @for calendar in calendars.iter().filter(|c| c.account_id == account.id) {
                     li {
@@ -510,7 +533,7 @@ fn account_part(
     }
 }
 
-fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Html> {
+pub fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Html> {
     let view = View::load(app, "/accounts")?;
     let (accounts, calendars) = {
         let store = app.store();
@@ -518,23 +541,42 @@ fn accounts(app: &App, error: Option<&str>, address: &str) -> anyhow::Result<Htm
     };
     let connected = app.server_address().is_some();
     let google = google_part(app, false)?;
+    let mailboxes = app.store().mail_accounts()?;
+    let paired = |m: &todo_hub_store::MailAccount| {
+        accounts
+            .iter()
+            .any(|a| a.source == m.source && a.address.eq_ignore_ascii_case(&m.address))
+    };
     let main = html! {
         div.top {
             h1 { "Accounts" }
-            @if !accounts.is_empty() {
+            @if !accounts.is_empty() || !mailboxes.is_empty() {
                 form.push method="post" action="/calendars/refresh" {
                     input type="hidden" name="back" value="/accounts";
                     button.quiet { "Fetch now" }
                 }
             }
         }
-        p.muted { "ToDo-Hub only reads your calendars. It never changes or deletes anything there." }
+        p.muted { "ToDo-Hub only reads your calendars and email. It never changes, sends or deletes anything there." }
         @if let Some(error) = error { p.message.bad role="alert" { (error) } }
         (waiting_part(app))
-        @for account in &accounts { (account_part(&view, app.fetching.reads(&account.id), account, &calendars, connected)) }
-        @if accounts.is_empty() { p.empty { "No account yet. Linked calendars show their appointments on Today, Upcoming and Calendar." } }
+        @for account in &accounts {
+            (account_part(
+                &view,
+                app.fetching.reads(&account.id),
+                crate::mail_pages::of_calendar_account(&view, app, account, &mailboxes),
+                account,
+                &calendars,
+                connected,
+            ))
+        }
+        @for mailbox in mailboxes.iter().filter(|m| !paired(m)) {
+            (crate::mail_pages::mailbox_panel(&view, app, mailbox))
+        }
+        @if accounts.is_empty() && mailboxes.is_empty() { p.empty { "No account yet. Linked calendars and mailboxes show their appointments on Today, Upcoming and Calendar." } }
         (apple_part(app, address, error.is_some() && !address.is_empty()))
         (google)
+        (crate::mail_pages::add_part(app))
     };
     Ok(shell(&view, "Accounts", main))
 }

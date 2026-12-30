@@ -2,7 +2,7 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault and Apple and Google calendars work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Email is not built yet.
+**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault Apple and Google calendars and appointments from email work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Email has only been tried against test mail servers so far.
 
 ## The problem it solves
 
@@ -15,7 +15,7 @@ Tasks sit in notes, appointments sit in several calendars, and some appointments
 - [x] Unfinished tasks from an Obsidian vault: tick them or add a line under them
 - [x] Appointments from several Apple calendar accounts, read only
 - [x] Appointments from several Google calendar accounts, read only
-- [ ] Appointments found in several Google and Apple mailboxes, read only
+- [x] Appointments found in several Google and Apple mailboxes, read only
 - [x] Month, week and agenda views
 - [ ] A Windows desktop widget with the next 3 days
 
@@ -62,6 +62,16 @@ Sign in with the Windows app: Google does not allow the sign-in on a home server
 - ToDo-Hub asks only to read your calendar list and events.
 - If the app is connected to your server, it hands the access to the server, sealed. Type the code the app shows on the server's Accounts page.
 - Removing an account deletes it in ToDo-Hub. To also end the access at Google, open <https://myaccount.google.com/permissions>.
+
+## Email
+
+Open Accounts and choose "Add mailbox". It needs an **app password** for the mailbox, not your normal password. ToDo-Hub only reads: no mail is marked, moved, deleted or sent.
+
+- Calendar invitations and booking data (flights, hotels, restaurants and the like) are added by themselves.
+- Dates found in ordinary text wait on the Review screen until you add them.
+- The mail itself is not stored, only the appointment, sender, subject and message ID.
+
+How to make the password, what is read and the limits: [docs/mail.md](docs/mail.md).
 
 ## Your Obsidian vault
 

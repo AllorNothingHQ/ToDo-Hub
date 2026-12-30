@@ -21,6 +21,7 @@ fn calendar(href: &str, name: &str, events: &[(&str, &str, &str)]) -> FetchedCal
             .map(|(href, etag, record)| FetchedEvent {
                 href: (*href).into(),
                 etag: (*etag).into(),
+                uid: String::new(),
                 record: Some((*record).into()),
             })
             .collect(),
@@ -436,4 +437,38 @@ fn a_fetch_that_did_not_finish_removes_nothing() {
     };
     assert_eq!(marker("/h/").as_deref(), Some("1"), "not read to the end");
     assert_eq!(marker("/n/"), None);
+}
+
+#[test]
+fn a_session_7_database_opens_and_reads_its_events_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("old.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for sql in [
+        include_str!("../migrations/0001.sql"),
+        include_str!("../migrations/0002.sql"),
+        include_str!("../migrations/0003.sql"),
+        include_str!("../migrations/0004.sql"),
+        include_str!("../migrations/0005.sql"),
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    db.execute_batch(
+        "PRAGMA user_version = 5;
+         INSERT INTO calendar_accounts (id, source, address, sealed)
+             VALUES ('a', 'apple', 'someone@example.com', 'sealed-words');
+         INSERT INTO calendars (id, account_id, href, name, marker)
+             VALUES ('c', 'a', '/h/', 'Home', '7');
+         INSERT INTO calendar_events (calendar_id, href, etag, record)
+             VALUES ('c', '/h/a', '3', 'one');",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(records(&store), ["one"]);
+    assert_eq!(store.calendar_accounts().unwrap()[0].sealed, "sealed-words");
+    let known = store.known_calendars("a").unwrap();
+    assert_eq!(known[0].marker, None);
+    assert_eq!(known[0].events["/h/a"], "");
 }

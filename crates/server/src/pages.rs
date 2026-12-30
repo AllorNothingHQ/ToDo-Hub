@@ -40,6 +40,8 @@ pub struct View {
     pub vault: Vec<Item>,
     /// In the app: what the sidebar says about sync.
     sync: Option<String>,
+    /// Finds from mail that wait.
+    review: usize,
 }
 
 impl View {
@@ -49,7 +51,9 @@ impl View {
         let vault = notes::load(app)?;
         let store = app.store();
         let zone = time_zone(&store)?;
+        let review = crate::mail_pages::waiting_count(&store, today(&zone))?;
         Ok(Self {
+            review,
             vault,
             lists: store.lists()?,
             sync: status.and_then(|status| status.line(&zone)),
@@ -149,6 +153,7 @@ pub fn shell(view: &View, title: &str, main: Html) -> Html {
                         (nav_link("/calendar", path.split('?').next().unwrap_or_default(), "Calendar", 0))
                         (nav_link("/lists", path, "Lists", 0))
                         (nav_link("/vault", path, "Vault", view.vault.iter().filter(|i| i.open()).count()))
+                        (nav_link("/review", path, "Review", view.review))
                         (nav_link("/accounts", path, "Accounts", 0))
                         (nav_link("/settings", path, "Settings", 0))
                     }
@@ -672,6 +677,7 @@ pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> 
             None => (pc_part(&view, &devices, notice)),
         }
         (notes::settings_part(app))
+        (crate::mail_pages::settings_part(app)?)
         h2 { "Dates and look" }
         form.panel.fields method="post" action="/settings" {
             label {

@@ -9,6 +9,7 @@ use crate::dav::{
     CALDAV, CALSERVER, Client, DAV, Error, Method, child, escape, prop, responses, status_of,
     text_of,
 };
+use crate::ics;
 use crate::ics::{Record, parse};
 
 pub const MAX_CALENDARS: usize = 50;
@@ -38,6 +39,8 @@ pub struct Known {
 pub struct Event {
     pub href: String,
     pub etag: String,
+    /// Which appointment it is, as its invitations name it.
+    pub uid: String,
     /// `None`: nothing to show from it.
     pub record: Option<Record>,
 }
@@ -224,6 +227,7 @@ fn read(client: &Client, calendar: &str, hrefs: &[String]) -> Result<Vec<Event>,
         let event = Event {
             href: href.clone(),
             etag: text_of(etag),
+            uid: ics::uid(&data),
             record,
         };
         found.insert(href, Some(event));

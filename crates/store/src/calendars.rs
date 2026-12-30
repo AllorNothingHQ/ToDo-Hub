@@ -9,6 +9,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::mail::{MailAccount, MailFind, drop_mirrored, mirror};
 use crate::{Error, Result, Store, now_ms, write};
 
 /// The colors a calendar can have, numbered from 1.
@@ -59,6 +60,9 @@ pub struct CalendarRecord {
     pub calendar_id: String,
     pub href: String,
     pub record: String,
+    /// The event's iCalendar UID. Older servers leave it out.
+    #[serde(default)]
+    pub uid: String,
 }
 
 /// How far a fetch read one calendar, which says what may be removed from it.
@@ -90,6 +94,7 @@ pub struct FetchedCalendar {
 pub struct FetchedEvent {
     pub href: String,
     pub etag: String,
+    pub uid: String,
     pub record: Option<String>,
 }
 
@@ -110,6 +115,11 @@ pub struct CalendarSnapshot {
     pub accounts: Vec<CalendarAccount>,
     pub calendars: Vec<CalendarInfo>,
     pub events: Vec<CalendarRecord>,
+    /// Mailboxes and what was found in them. Older servers leave them out.
+    #[serde(default)]
+    pub mail_accounts: Vec<MailAccount>,
+    #[serde(default)]
+    pub mail_finds: Vec<MailFind>,
 }
 
 /// What each sync answer says about calendars.
@@ -126,7 +136,7 @@ fn calendar_id(account: &str, href: &str) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_URL, key.as_bytes()).to_string()
 }
 
-fn changed(tx: &Transaction<'_>) -> Result<()> {
+pub(crate) fn changed(tx: &Transaction<'_>) -> Result<()> {
     set(tx, REV, &Uuid::now_v7().to_string())
 }
 
@@ -235,10 +245,11 @@ fn keep(tx: &Transaction<'_>, account: &str, found: &[FetchedCalendar], whole: b
             )?;
             differs |= !same;
             tx.execute(
-                "INSERT INTO calendar_events (calendar_id, href, etag, record)
-                     VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (calendar_id, href) DO UPDATE SET etag = ?3, record = ?4",
-                params![id, event.href, event.etag, record],
+                "INSERT INTO calendar_events (calendar_id, href, etag, record, uid)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (calendar_id, href)
+                     DO UPDATE SET etag = ?3, record = ?4, uid = ?5",
+                params![id, event.href, event.etag, record, event.uid],
             )?;
         }
     }
@@ -355,7 +366,7 @@ impl Store {
     }
 
     /// Takes removed data out of the write-ahead file too. Deleted pages are zeroed already.
-    fn scrub(&self) {
+    pub(crate) fn scrub(&self) {
         // Another connection in the middle of a read only delays it to the next checkpoint.
         let _ = self
             .db
@@ -490,7 +501,7 @@ impl Store {
     /// The events of the calendars that show.
     pub fn calendar_records(&self) -> Result<Vec<CalendarRecord>> {
         let mut query = self.db.prepare(
-            "SELECT e.calendar_id, e.href, e.record FROM calendar_events e
+            "SELECT e.calendar_id, e.href, e.record, e.uid FROM calendar_events e
              LEFT JOIN calendar_choices k ON k.id = e.calendar_id
              WHERE e.record <> '' AND IFNULL(k.shown, 1) <> 0",
         )?;
@@ -499,6 +510,7 @@ impl Store {
                 calendar_id: row.get(0)?,
                 href: row.get(1)?,
                 record: row.get(2)?,
+                uid: row.get(3)?,
             })
         })?;
         Ok(found.collect::<rusqlite::Result<_>>()?)
@@ -517,6 +529,12 @@ impl Store {
                 .into_iter()
                 .filter(|a| !a.server)
                 .filter_map(|a| Some((a.id, a.fetched_at?)))
+                .chain(
+                    self.mail_accounts()?
+                        .into_iter()
+                        .filter(|a| !a.server)
+                        .filter_map(|a| Some((a.id, a.checked_at?))),
+                )
                 .collect(),
         })
     }
@@ -538,23 +556,38 @@ impl Store {
             .collect();
         let ids: HashSet<&str> = calendars.iter().map(|c| c.id.as_str()).collect();
         let events = tx
-            .prepare("SELECT calendar_id, href, record FROM calendar_events WHERE record <> ''")?
+            .prepare(
+                "SELECT calendar_id, href, record, uid FROM calendar_events WHERE record <> ''",
+            )?
             .query_map([], |row| {
                 Ok(CalendarRecord {
                     calendar_id: row.get(0)?,
                     href: row.get(1)?,
                     record: row.get(2)?,
+                    uid: row.get(3)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter(|e| ids.contains(e.calendar_id.as_str()))
             .collect();
+        let mail_accounts: Vec<MailAccount> = self
+            .mail_accounts()?
+            .into_iter()
+            .filter(|a| !a.server)
+            .collect();
+        let mail_finds = self
+            .mail_finds()?
+            .into_iter()
+            .filter(|f| mail_accounts.iter().any(|a| a.id == f.account_id))
+            .collect();
         Ok(CalendarSnapshot {
             rev,
             accounts,
             calendars,
             events,
+            mail_accounts,
+            mail_finds,
         })
     }
 
@@ -618,11 +651,12 @@ impl Store {
             .filter(|e| e.record.len() <= MAX_RECORD)
         {
             tx.execute(
-                "INSERT OR REPLACE INTO calendar_events (calendar_id, href, etag, record)
-                 VALUES (?1, ?2, '', ?3)",
-                params![event.calendar_id, event.href, event.record],
+                "INSERT OR REPLACE INTO calendar_events (calendar_id, href, etag, record, uid)
+                 VALUES (?1, ?2, '', ?3, ?4)",
+                params![event.calendar_id, event.href, event.record, event.uid],
             )?;
         }
+        mirror(&tx, &snapshot.mail_accounts, &snapshot.mail_finds)?;
         set(&tx, MIRRORED, &snapshot.rev)?;
         changed(&tx)?;
         tx.commit()?;
@@ -635,6 +669,10 @@ impl Store {
         for (id, at) in fetched {
             self.db.execute(
                 "UPDATE calendar_accounts SET fetched_at = ?2 WHERE id = ?1 AND server = 1",
+                params![id, at],
+            )?;
+            self.db.execute(
+                "UPDATE mail_accounts SET checked_at = ?2 WHERE id = ?1 AND server = 1",
                 params![id, at],
             )?;
         }
@@ -651,6 +689,7 @@ impl Store {
         for id in &theirs {
             delete_account(&tx, id)?;
         }
+        drop_mirrored(&tx)?;
         tx.execute("DELETE FROM settings WHERE name = ?1", [MIRRORED])?;
         changed(&tx)?;
         tx.commit()?;

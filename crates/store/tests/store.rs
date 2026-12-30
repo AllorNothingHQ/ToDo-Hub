@@ -239,3 +239,27 @@ fn a_database_from_before_the_vault_opens_without_loss() {
     assert_eq!(vault.len(), 1);
     assert_eq!(vault[0].text, "from the pc");
 }
+
+#[test]
+fn keeping_finds_drops_none_that_was_not_named() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = todo_hub_store::Store::open(&folder.path().join("t.db")).unwrap();
+    store
+        .save_mail_account("a", "google", "someone@example.com", "x")
+        .unwrap();
+    let find = |n: i64| todo_hub_store::MailFind {
+        id: format!("f{n:05}"),
+        account_id: "a".into(),
+        found_at: n,
+        data: "{}".into(),
+    };
+    let finds: Vec<_> = (0..1001).map(find).collect();
+    let cursor = todo_hub_store::MailCursor {
+        validity: 1,
+        last_uid: 1,
+        days: 90,
+        checked_at: 0,
+    };
+    store.keep_mail("a", "INBOX", cursor, &finds, &[]).unwrap();
+    assert_eq!(store.mail_finds().unwrap().len(), 1001);
+}
