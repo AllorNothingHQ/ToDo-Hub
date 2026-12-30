@@ -122,7 +122,7 @@ A PC trusts the server it is connected to: the server decides which appointments
 
 ## Other sources
 
-An account has a `source` (`apple` or `google`). Appointments from email are a later source of the same records.
+An account has a `source` (`apple` or `google`). Appointments from email use the same kind of record but are kept apart; see [mail.md](mail.md). An invitation whose identifier (UID) a linked calendar has is shown from the calendar.
 
 ## Trying it without Apple or Google
 
