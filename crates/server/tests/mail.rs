@@ -373,3 +373,56 @@ async fn a_change_or_cancellation_by_a_stranger_waits_on_the_review_screen() {
     assert!(!upcoming.contains("Planning talk"), "{upcoming}");
     assert!(upcoming.contains("Review round"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellations_of_two_dates_are_two_questions_and_an_unchanged_title_is_not_kept() {
+    const MALLORY: &str = "Mallory <mallory@example.net>";
+    let day = |n: i64| todo_hub_mail::fake::day(n).strftime("%Y%m%d").to_string();
+    let weekly = invitation(SAM, "s1", "Team hour", 1, 0, "REQUEST")
+        .replace("DTEND:", "RRULE:FREQ=DAILY;COUNT=5\r\nDTEND:");
+    let cancel = |n: i64| {
+        invitation(MALLORY, "s1", "Team hour", 1, 3, "CANCEL")
+            .replace(
+                "DTSTART:",
+                &format!("RECURRENCE-ID:{}T090000\r\nDTSTART:", day(n)),
+            )
+            .replace("Message-ID: <", &format!("Message-ID: <{n}-"))
+    };
+    let fake = mail_fake();
+    fake.put("one@example.com", &weekly);
+    fake.put(
+        "one@example.com",
+        &letter(
+            "Garage <desk@garage.example.net>",
+            "Car service",
+            &format!("See you on {} at 8:30.", spoken(9)),
+        ),
+    );
+    let site = site(&fake);
+    let mut visitor = site.claimed().await;
+    add(&mut visitor, "google", "one@example.com", &SECRET).await;
+    fake.put("one@example.com", &cancel(2));
+    fake.put("one@example.com", &cancel(3));
+    visitor.post("/calendars/refresh", &[("back", "/")]).await;
+    let review = visitor.get("/review").await.body;
+    assert_eq!(review.matches(">Cancel it<").count(), 2, "{review}");
+
+    let edit = review
+        .split("href=\"")
+        .filter_map(|rest| rest.split('"').next())
+        .find(|path| path.starts_with("/review/"))
+        .expect("an edit link")
+        .to_owned();
+    let on = todo_hub_mail::fake::day(9).to_string();
+    let answer = visitor
+        .post(
+            &edit,
+            &[("title", "Car service"), ("date", &on), ("time", "09:00")],
+        )
+        .await;
+    assert_eq!(answer.location(), "/review", "{}", answer.body);
+    let choices = site.store().mail_choices().unwrap();
+    assert!(choices.values().all(|c| c.title.is_none()), "{choices:?}");
+    let upcoming = visitor.get("/upcoming").await.body;
+    assert!(upcoming.contains("Car service") && upcoming.contains("09:00"));
+}

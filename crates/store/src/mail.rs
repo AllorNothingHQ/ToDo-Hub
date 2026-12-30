@@ -13,7 +13,7 @@ use crate::calendars::changed;
 use crate::{Result, Store, now_ms, write};
 
 pub const MAX_MAILBOXES: usize = 10;
-/// Finds kept of one mailbox; the oldest go first.
+/// More finds of one mailbox than this are not taken from a server.
 const MAX_FINDS: i64 = 1000;
 const MAX_FIND: usize = 16 * 1024;
 
@@ -271,6 +271,7 @@ impl Store {
         folder: &str,
         cursor: MailCursor,
         finds: &[MailFind],
+        dropped: &[String],
     ) -> Result<()> {
         let tx = self.transaction()?;
         let there = tx.execute(
@@ -296,13 +297,13 @@ impl Store {
         for find in finds.iter().filter(|f| f.account_id == account) {
             put_find(&tx, find)?;
         }
-        tx.execute(
-            "DELETE FROM mail_finds WHERE account_id = ?1 AND id NOT IN
-             (SELECT id FROM mail_finds WHERE account_id = ?1
-              ORDER BY found_at DESC, id LIMIT ?2)",
-            params![account, MAX_FINDS],
-        )?;
-        if !finds.is_empty() {
+        for id in dropped {
+            tx.execute(
+                "DELETE FROM mail_finds WHERE account_id = ?1 AND id = ?2",
+                [account, id.as_str()],
+            )?;
+        }
+        if !finds.is_empty() || !dropped.is_empty() {
             changed(&tx)?;
         }
         tx.commit()?;
@@ -324,20 +325,6 @@ impl Store {
         if differs {
             changed(&tx)?;
         }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Forgets finds, to keep their number bounded.
-    pub fn drop_mail_finds(&self, ids: &[String]) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let tx = self.transaction()?;
-        for id in ids {
-            tx.execute("DELETE FROM mail_finds WHERE id = ?1", [id])?;
-        }
-        changed(&tx)?;
         tx.commit()?;
         Ok(())
     }

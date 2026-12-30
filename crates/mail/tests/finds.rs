@@ -21,7 +21,7 @@ struct Mailbox {
 impl Mailbox {
     fn take(&mut self, raw: &str) {
         for find in read(raw.as_bytes(), jiff::Timestamp::now().as_millisecond()) {
-            let changes = merge(BOX, &self.finds, find, day(0));
+            let changes = merge(BOX, &self.finds, find, &self.choices, day(0));
             self.finds.extend(changes);
         }
     }
@@ -381,4 +381,45 @@ fn tomorrow_is_counted_from_the_senders_own_day() {
     assert_eq!(found.len(), 1, "{found:?}");
     let start = format!("{:?}", found[0].instance().unwrap().start);
     assert!(start.contains(&day(1).to_string()), "{start}");
+}
+
+#[test]
+fn finds_already_decided_leave_room_for_new_ones() {
+    let mut mail = Mailbox::default();
+    for number in 0..10 {
+        mail.take(&letter(
+            "a@example.org",
+            &format!("Visit {number}"),
+            &format!("The meeting is on {}.", spoken(number + 2)),
+        ));
+    }
+    assert_eq!(mail.waiting().len(), 10);
+    for (id, _) in mail.waiting() {
+        mail.ignore(&id);
+    }
+    mail.take(&letter(
+        "a@example.org",
+        "One more",
+        &format!("The meeting is on {}.", spoken(20)),
+    ));
+    assert_eq!(mail.waiting().len(), 1);
+}
+
+#[test]
+fn a_newer_version_from_the_sender_wins_over_an_accepted_change() {
+    let mut mail = Mailbox::default();
+    mail.take(&invitation(SAM, "u1", "Planning", 3, 0, "REQUEST"));
+    mail.take(&invitation(MALLORY, "u1", "Elsewhere", 4, 1, "REQUEST"));
+    let id = mail.waiting()[0].0.clone();
+    mail.add(&id);
+    assert_eq!(mail.titles(), ["Elsewhere"]);
+    mail.take(&invitation(
+        SAM,
+        "u1",
+        "Planning after all",
+        5,
+        2,
+        "REQUEST",
+    ));
+    assert_eq!(mail.titles(), ["Planning after all"]);
 }

@@ -199,10 +199,28 @@ fn counted(old: &Find, today: jiff::civil::Date) -> bool {
     old.state == State::Shown && still_coming(&old.record, today)
 }
 
+/// The finds that still ask the person something: not decided, and not over. A cancellation
+/// has no date of its own.
+fn unanswered<'a>(
+    all: &'a BTreeMap<String, Find>,
+    choices: &'a HashMap<String, Choice>,
+    today: jiff::civil::Date,
+) -> impl Iterator<Item = &'a Find> + Clone {
+    all.iter()
+        .filter(move |(id, f)| {
+            f.state == State::Review
+                && !choices.get(*id).is_some_and(|c| c.added || c.ignored)
+                && (f.cancels || still_coming(&f.record, today))
+        })
+        .map(|(_, f)| f)
+}
+
 /// Keeps what waits for the person, within the limits.
 fn waits(
     mailbox: &str,
     all: &BTreeMap<String, Find>,
+    choices: &HashMap<String, Choice>,
+    today: jiff::civil::Date,
     target: Option<String>,
     mut new: Find,
 ) -> Vec<(String, Find)> {
@@ -221,15 +239,10 @@ fn waits(
             cancels,
         ],
     );
-    let pending = |f: &&Find| f.state == State::Review;
+    let pending = unanswered(all, choices, today);
     if all.contains_key(&id)
-        || all.values().filter(pending).count() >= WAITING
-        || all
-            .values()
-            .filter(pending)
-            .filter(|f| f.sender == new.sender)
-            .count()
-            >= WAITING_PER_SENDER
+        || pending.clone().count() >= WAITING
+        || pending.filter(|f| f.sender == new.sender).count() >= WAITING_PER_SENDER
     {
         return Vec::new();
     }
@@ -244,6 +257,7 @@ pub fn merge(
     mailbox: &str,
     all: &BTreeMap<String, Find>,
     mut new: Find,
+    choices: &HashMap<String, Choice>,
     today: jiff::civil::Date,
 ) -> Vec<(String, Find)> {
     // One date of a series that is known here.
@@ -264,7 +278,7 @@ pub fn merge(
                 return Vec::new();
             }
             if !trusted(old, &new) {
-                return waits(mailbox, all, Some(series), new);
+                return waits(mailbox, all, choices, today, Some(series), new);
             }
             if new.sequence < old.sequence {
                 return Vec::new();
@@ -273,7 +287,7 @@ pub fn merge(
                 && !counted(old, today)
                 && !fits(all, &series, old, &changed, today)
             {
-                return waits(mailbox, all, Some(series), new);
+                return waits(mailbox, all, choices, today, Some(series), new);
             }
             let mut old = old.clone();
             old.record = changed;
@@ -293,10 +307,10 @@ pub fn merge(
             return Vec::new();
         }
         if new.state == State::Shown && !fits(all, &id, &new, &new.record, today) {
-            return waits(mailbox, all, None, new);
+            return waits(mailbox, all, choices, today, None, new);
         }
         if new.state == State::Review {
-            let pending = all.values().filter(|f| f.state == State::Review);
+            let pending = unanswered(all, choices, today);
             if pending.clone().count() >= WAITING
                 || pending.filter(|f| f.sender == new.sender).count() >= WAITING_PER_SENDER
             {
@@ -314,7 +328,7 @@ pub fn merge(
             return Vec::new();
         }
         if !trusted(old, &new) {
-            return waits(mailbox, all, Some(id), new);
+            return waits(mailbox, all, choices, today, Some(id), new);
         }
         if (new.sequence, &new.stamp) < (old.sequence, &old.stamp) {
             return Vec::new();
@@ -329,7 +343,7 @@ pub fn merge(
         return Vec::new();
     }
     if !trusted(old, &new) {
-        return waits(mailbox, all, Some(id), new);
+        return waits(mailbox, all, choices, today, Some(id), new);
     }
     if !newer(old, &new) {
         return Vec::new();
@@ -353,7 +367,7 @@ pub fn merge(
         && !counted(old, today)
         && !fits(all, &id, &new, &new.record, today)
     {
-        return waits(mailbox, all, Some(id), asked);
+        return waits(mailbox, all, choices, today, Some(id), asked);
     }
     vec![(id, new)]
 }
@@ -429,11 +443,17 @@ pub fn shown(finds: &BTreeMap<String, Find>, choices: &HashMap<String, Choice>) 
     };
     // What the person accepted as a change to another find.
     let mut replaced = HashSet::new();
+    let mut overtaken = HashSet::new();
     let mut changes: HashMap<&str, Vec<Change>> = HashMap::new();
     for (id, find) in finds {
         let Some(target) = find.target.as_deref().filter(|_| visible(id, find)) else {
             continue;
         };
+        // A newer version from the sender itself overtakes what was accepted before it.
+        if finds.get(target).is_some_and(|old| newer(find, old)) {
+            overtaken.insert(id.as_str());
+            continue;
+        }
         match &find.date {
             Some(at) => changes.entry(target).or_default().push(Change {
                 at: at.clone(),
@@ -448,6 +468,9 @@ pub fn shown(finds: &BTreeMap<String, Find>, choices: &HashMap<String, Choice>) 
     let mut seen: HashMap<String, usize> = HashMap::new();
     for (id, find) in finds {
         let part = find.date.is_some() && find.target.is_some();
+        if overtaken.contains(id.as_str()) {
+            continue;
+        }
         if !visible(id, find) || find.cancels || part || replaced.contains(id.as_str()) {
             continue;
         }

@@ -125,6 +125,7 @@ fn waiting(store: &Store, today: Date, zone: &TimeZone) -> anyhow::Result<Vec<(I
             item.find.key == find.key
                 && item.record == find.record
                 && item.find.cancels == find.cancels
+                && item.find.date == find.date
                 && item.find.sender == find.sender
         });
         if let Some((item, _)) = same {
@@ -170,7 +171,8 @@ pub(crate) fn waiting_count(store: &Store, today: Date) -> anyhow::Result<usize>
         // Finds that say the same show as one.
         .filter(|(_, find)| {
             let same = serde_json::to_string(&(&find.record, find.cancels)).unwrap_or_default();
-            seen.insert((find.key.clone(), find.sender.clone(), same))
+            let date = serde_json::to_string(&find.date).unwrap_or_default();
+            seen.insert((find.key.clone(), find.sender.clone(), date, same))
         })
         .count())
 }
@@ -395,12 +397,19 @@ pub async fn edit(
             },
         );
     };
+    // A title left as it was is the mail's own words: it stays with the find, not in the
+    // decision, which outlives the mailbox.
+    let unchanged = mail::finds(&app.store())?
+        .finds
+        .get(&id)
+        .and_then(Find::instance)
+        .is_some_and(|instance| instance.title == title);
     choose(
         &app,
         &id,
         MailChoice {
             choice: "added".to_owned(),
-            title: Some(title.to_owned()),
+            title: (!unchanged).then(|| title.to_owned()),
             day: Some(day.to_string()),
             time: (!time.is_empty()).then(|| time.to_owned()),
         },

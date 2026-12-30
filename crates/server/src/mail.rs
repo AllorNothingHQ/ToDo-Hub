@@ -132,9 +132,14 @@ fn keep(
             .filter_map(|f| Some((f.id, serde_json::from_str(&f.data).ok()?)))
             .collect()
     };
+    let choices = if found.is_empty() {
+        HashMap::new()
+    } else {
+        finds(store)?.choices
+    };
     let mut changed = BTreeMap::new();
     for find in found {
-        for (id, find) in merge(&mailbox_key(account), &mine, find, today) {
+        for (id, find) in merge(&mailbox_key(account), &mine, find, &choices, today) {
             mine.insert(id.clone(), find.clone());
             changed.insert(id, find);
         }
@@ -174,8 +179,7 @@ fn keep(
         days: cursor.days,
         checked_at: cursor.checked_at,
     };
-    store.keep_mail(&account.id, folder, cursor, &rows)?;
-    store.drop_mail_finds(&dropped)?;
+    store.keep_mail(&account.id, folder, cursor, &rows, &dropped)?;
     Ok(())
 }
 
