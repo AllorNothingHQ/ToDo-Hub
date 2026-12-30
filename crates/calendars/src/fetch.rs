@@ -30,6 +30,8 @@ pub struct Known {
     pub marker: Option<String>,
     /// Each event's address and version.
     pub events: HashMap<String, String>,
+    /// What is kept of them, for a source that sends changes to a series on their own.
+    pub records: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -55,10 +57,10 @@ pub enum Read {
 
 /// What one look at an account gave.
 #[derive(Debug, Clone)]
-pub struct Found {
+pub struct Found<E = Error> {
     pub calendars: Vec<Fetched>,
     /// Why it broke off. `calendars` then holds what had been read by then.
-    pub stopped: Option<Error>,
+    pub stopped: Option<E>,
 }
 
 #[derive(Debug, Clone)]

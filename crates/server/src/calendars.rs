@@ -76,6 +76,7 @@ fn known(store: &Store, account: &str) -> anyhow::Result<Vec<Known>> {
             href: calendar.href,
             marker: calendar.marker,
             events: calendar.events,
+            records: Default::default(),
         })
         .collect())
 }

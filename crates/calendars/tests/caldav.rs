@@ -49,6 +49,7 @@ fn known(found: &[Fetched]) -> Vec<Known> {
                 .iter()
                 .map(|event| (event.href.clone(), event.etag.clone()))
                 .collect::<HashMap<_, _>>(),
+            records: HashMap::new(),
         })
         .collect()
 }

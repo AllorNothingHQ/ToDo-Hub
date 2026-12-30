@@ -15,6 +15,7 @@ workspace = true
 test-server = []
 
 [dependencies]
+aws-lc-rs = "1"
 chrono = { version = "0.4", default-features = false }
 data-encoding = "2.6"
 http = "1"
