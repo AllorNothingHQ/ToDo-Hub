@@ -297,3 +297,14 @@ fn a_database_from_before_reminders_opens_without_loss() {
     store.mark_reminded(&["a".into()], 1).unwrap();
     assert!(store.reminder_keys().unwrap().contains("a"));
 }
+
+/// SQLite before 3.54.0 can hand out leftover memory when it opens a crafted database and its
+/// `-wal` file (RUSTSEC-2026-0459).
+#[test]
+fn the_built_in_sqlite_has_the_memory_fix() {
+    assert!(
+        rusqlite::version_number() >= 3_054_000,
+        "{}",
+        rusqlite::version()
+    );
+}

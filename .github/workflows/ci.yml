@@ -58,6 +58,15 @@ jobs:
           test "$(docker exec todo-hub-dev grep -ac TODOHUB_TEST_CALDAV_URL $program || true)" = 0
           test "$(docker exec todo-hub-dev grep -ac TODOHUB_TEST_GOOGLE_URL $program || true)" = 0
           test "$(docker exec todo-hub-dev grep -ac TODOHUB_TEST_IMAP $program || true)" = 0
+      - name: The container does not start as root
+        run: |
+          set -eu
+          for id in 0 00 000 abc ''; do
+            for variable in PUID PGID; do
+              out=$(docker run --rm -e "$variable=$id" todo-hub:dev reset-password 2>&1) && exit 1
+              echo "$out" | grep -q 'must'
+            done
+          done
       - name: Data survives a new container, and reset-password works
         run: |
           set -eu
