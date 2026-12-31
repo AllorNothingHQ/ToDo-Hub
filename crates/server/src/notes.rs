@@ -33,7 +33,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn waiting(&self, kind: Option<Asked>) -> bool {
+    pub fn waiting(&self, kind: Option<Asked>) -> bool {
         self.requests
             .iter()
             .any(|r| r.answer.is_none() && kind.is_none_or(|k| r.ask.kind == k))
@@ -474,6 +474,7 @@ pub async fn set_done(
     } else {
         return Ok((StatusCode::CONFLICT, "Writing to the vault is off.").into_response());
     }
+    app.came_from(form.back.as_deref());
     if headers.contains_key("x-aon-request") {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }

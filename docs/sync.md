@@ -90,6 +90,8 @@ The server speaks plain HTTP. The PC accepts `http` only for an address on your 
 
 The Windows app runs the same server inside itself. It listens on `127.0.0.1` only, on a port the system picks.
 
+- The widget is a second window on the same pages, with the same key ([windows.md](windows.md)).
+- App and server limit slow connections: 30 seconds for the headers of a request (also the idle time of a kept connection), 60 for its body, 60 for an answer nobody takes, and 128 connections at once, plus 8 kept for this computer.
 - Every request needs a random key that exists only while the app runs. The app puts it in its own window as a cookie. Other programs and web pages get "403" for every page, the sign-in page included.
 - First start: the account has no password yet. As the sign-in spec asks, you choose one with the setup code, which the app's own window fills in (a local window may show the code). The window is not signed in before that.
 - After that the window is signed in without typing the password, as long as the request has the key and comes from this computer (spec S-NET-7 and S-2FA-8). The server you run on your network is unchanged: it has no such key and no such shortcut.

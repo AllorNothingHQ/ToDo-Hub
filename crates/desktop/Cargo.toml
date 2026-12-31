@@ -23,15 +23,19 @@ test = false
 
 [target.'cfg(windows)'.dependencies]
 aon-signin = { path = "../aon-signin" }
-axum = "0.8"
+anyhow = "1"
+jiff = "0.2"
 tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-single-instance = "2.5"
+tauri-winrt-notification = "0.8"
+todo-hub-core = { path = "../core" }
 todo-hub-server = { path = "../server" }
 todo-hub-sync = { path = "../sync" }
 tokio = { version = "1", features = ["net"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+windows-registry = "0.6"
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-build = "2"

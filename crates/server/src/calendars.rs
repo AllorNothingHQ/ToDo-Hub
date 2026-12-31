@@ -471,6 +471,8 @@ pub struct Appointment {
     pub color: i64,
     /// Found in email: who sent it.
     pub mail: Option<String>,
+    /// Which appointment this is, the same in every calendar and on every computer.
+    pub key: String,
 }
 
 /// What is kept of the calendars that show, read from the database at once.
@@ -516,10 +518,15 @@ pub fn appointments(kept: &Kept, from: Date, to: Date, zone: &TimeZone) -> Vec<A
                 break 'events;
             }
             found.push(Appointment {
-                what,
                 calendar: calendar.name.clone(),
                 color: calendar.color,
                 mail: None,
+                key: if event.uid.is_empty() {
+                    what.title.clone()
+                } else {
+                    event.uid.clone()
+                },
+                what,
             });
         }
         if started.elapsed() >= EXPAND_FOR {
@@ -566,6 +573,7 @@ fn from_mail(
                 calendar: "From email".to_owned(),
                 color: 0,
                 mail: Some(item.find.from_words().to_owned()),
+                key: item.key.clone(),
             });
         }
         if started.elapsed() >= EXPAND_FOR_MAIL {

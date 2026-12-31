@@ -211,3 +211,30 @@ impl Visitor<'_> {
         self.send(request, body).await
     }
 }
+
+/// What the Windows app would do with its windows, noted down.
+#[derive(Default)]
+pub struct FakeShell {
+    pub applied: Mutex<usize>,
+    pub opened: Mutex<Vec<String>>,
+    pub autostart: Mutex<bool>,
+}
+
+impl todo_hub_server::Shell for FakeShell {
+    fn apply(&self) {
+        *self.applied.lock().unwrap() += 1;
+    }
+
+    fn open(&self, path: &str) {
+        self.opened.lock().unwrap().push(path.to_owned());
+    }
+
+    fn starts_with_windows(&self) -> bool {
+        *self.autostart.lock().unwrap()
+    }
+
+    fn start_with_windows(&self, on: bool) -> Result<(), String> {
+        *self.autostart.lock().unwrap() = on;
+        Ok(())
+    }
+}

@@ -248,6 +248,7 @@ fn app_site() -> Site {
     Site::open(Some(Desktop {
         browser: Box::new(|_| {}),
         notes: Arc::new(NoNotes),
+        shell: Arc::new(common::FakeShell::default()),
         key: KEY.to_owned(),
         link: Arc::new(FakeLink::default()),
     }))

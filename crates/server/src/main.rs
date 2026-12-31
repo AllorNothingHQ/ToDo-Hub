@@ -1,5 +1,3 @@
-use std::net::SocketAddr;
-
 use anyhow::{Context, bail};
 use todo_hub_server::{App, Config};
 use tokio::net::TcpListener;
@@ -27,10 +25,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!(%address, version = env!("CARGO_PKG_VERSION"), "ToDo-Hub is running");
-    let service = todo_hub_server::router(app).into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, service)
-        .with_graceful_shutdown(stop_signal())
-        .await?;
+    todo_hub_server::serve(listener, app, stop_signal()).await?;
     Ok(())
 }
 

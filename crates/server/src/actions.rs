@@ -94,6 +94,7 @@ pub async fn add_task(
         repeat: quick.repeat,
         tags: tags(from_hashes.into_iter().chain(quick.tags)),
     })?;
+    app.came_from(form.back.as_deref());
     Ok(back(form.back.as_deref()).into_response())
 }
 
@@ -257,6 +258,7 @@ pub async fn set_done(
     let store = app.store();
     let day = today(&time_zone(&store)?);
     store.set_done(&id, form.done == "1", day)?;
+    app.came_from(form.back.as_deref());
     // The page's script keeps the row where it is and only needs to know that it worked.
     if headers.contains_key("x-aon-request") {
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -351,6 +353,9 @@ pub async fn save_settings(
     let store = app.store();
     store.set_setting("timezone", zone)?;
     store.set_setting("theme", theme)?;
+    if let Some(desktop) = &app.desktop {
+        desktop.shell.apply();
+    }
     Ok(Redirect::to("/settings").into_response())
 }
 

@@ -4,6 +4,7 @@
 mod accounts;
 mod calendars;
 mod mail;
+mod reminders;
 mod sync;
 mod tasks;
 mod vault;
@@ -28,13 +29,14 @@ pub use vault::{
 };
 
 /// The migrations in order. Never change one that was released: add the next.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
     include_str!("../migrations/0004.sql"),
     include_str!("../migrations/0005.sql"),
     include_str!("../migrations/0006.sql"),
+    include_str!("../migrations/0007.sql"),
 ];
 
 #[derive(Debug)]

@@ -99,7 +99,7 @@ Tick box, title, then one meta line: date, source, tags. Order is fixed.
 
 ## Windows widget
 
-340px wide, same tokens. Overdue first, then today and the next two days. An empty day says "Nothing due". Shows when it last synced, and says so when the server cannot be reached.
+340px wide at first, same tokens. A normal Windows window with its title bar, no frameless panel: moving, resizing and closing work as everywhere. Under the bar: the heading, "Pin" and "Open". Overdue first, then today and the next two days. An empty day says "Nothing due". Quick add stays at the bottom. Shows when it last synced, and says so when the server cannot be reached. Long titles wrap; the list scrolls.
 
 ## Words
 

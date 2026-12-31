@@ -40,6 +40,7 @@ Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder a
 - Unfinished tasks from an Obsidian vault: search and filter them, give them a date, tags, a priority or a star, tick them, or add a note line under them.
 
 - Month, week and agenda views with due dates and appointments. Appointments also show on Today and Upcoming.
+- A Windows desktop widget (overdue, today and the next two days) and Windows reminders. Details: [docs/windows.md](docs/windows.md).
 
 ## Apple calendars
 

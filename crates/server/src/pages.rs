@@ -1,6 +1,7 @@
 //! The pages. maud escapes everything that is not written here.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::Extension;
 use axum::extract::{Path, Query, State};
@@ -34,12 +35,12 @@ pub struct View {
     done: Vec<Task>,
     pub zone: TimeZone,
     pub today: Date,
-    theme: String,
+    pub theme: String,
     /// The path of the page, where its forms come back to.
     pub path: String,
     pub vault: Vec<Item>,
     /// In the app: what the sidebar says about sync.
-    sync: Option<String>,
+    pub sync: Option<String>,
     /// Finds from mail that wait.
     review: usize,
 }
@@ -84,7 +85,7 @@ pub fn segment(text: &str) -> String {
         .collect()
 }
 
-fn document(title: &str, theme: &str, body: Html) -> Html {
+pub fn document(title: &str, theme: &str, body: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[Some(theme).filter(|t| !t.is_empty())] {
@@ -626,7 +627,7 @@ pub async fn version(State(app): State<Arc<App>>) -> Result<Json<Version>, Failu
         .as_ref()
         .map_or(0, |desktop| desktop.notes.status().revision);
     Ok(Json(Version {
-        version: store.remote_version()? + noted,
+        version: store.remote_version()? + noted + app.elsewhere.load(Ordering::Relaxed),
         calendars: format!("{}/{}", store.calendar_rev()?, app.google_revision()),
         sync: status.and_then(|status| status.line(&zone)),
     }))
@@ -677,6 +678,8 @@ pub fn settings(app: &App, user: &User, notice: Notice) -> anyhow::Result<Html> 
             None => (pc_part(&view, &devices, notice)),
         }
         (notes::settings_part(app))
+        (crate::widget::settings_part(app)?)
+        (crate::reminders::settings_part(app)?)
         (crate::mail_pages::settings_part(app)?)
         h2 { "Dates and look" }
         form.panel.fields method="post" action="/settings" {

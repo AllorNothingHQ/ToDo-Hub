@@ -263,3 +263,37 @@ fn keeping_finds_drops_none_that_was_not_named() {
     store.keep_mail("a", "INBOX", cursor, &finds, &[]).unwrap();
     assert_eq!(store.mail_finds().unwrap().len(), 1001);
 }
+
+/// A database of the version before reminders opens with everything in it.
+#[test]
+fn a_database_from_before_reminders_opens_without_loss() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("old.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/0001.sql"),
+        include_str!("../migrations/0002.sql"),
+        include_str!("../migrations/0003.sql"),
+        include_str!("../migrations/0004.sql"),
+        include_str!("../migrations/0005.sql"),
+        include_str!("../migrations/0006.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO tasks (id, title, notes, due_date) VALUES ('t1', 'kept', 'notes', '2027-01-05');
+         INSERT INTO settings (name, value) VALUES ('theme', 'dark');
+         INSERT INTO changes (entity, entity_id, field, value, at, device)
+         VALUES ('tasks', 't1', 'due_date', '\"2027-01-05\"', 7, 'd');
+         PRAGMA user_version = 6;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.task("t1").unwrap().unwrap().data.title, "kept");
+    assert_eq!(store.setting("theme").unwrap().as_deref(), Some("dark"));
+    assert_eq!(store.due_set_at("t1").unwrap(), Some(7));
+    store.mark_reminded(&["a".into()], 1).unwrap();
+    assert!(store.reminder_keys().unwrap().contains("a"));
+}

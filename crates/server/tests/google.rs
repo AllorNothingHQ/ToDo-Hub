@@ -92,6 +92,7 @@ impl Pc {
             key: KEY.to_owned(),
             link: link.clone(),
             notes: Arc::new(NoNotes),
+            shell: Arc::new(common::FakeShell::default()),
             browser: Box::new(move |url| seen.lock().unwrap().push(url.to_owned())),
         };
         let site = Site::with(

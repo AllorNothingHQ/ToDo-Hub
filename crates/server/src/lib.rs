@@ -10,13 +10,20 @@ mod google;
 pub mod handover;
 mod mail;
 mod mail_pages;
+mod net;
 mod notes;
 mod pages;
+mod reminders;
+mod widget;
 
-pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, WINDOW_COOKIE};
+pub use desktop::{Desktop, Link, LinkStatus, Notes, NotesStatus, Shell, WINDOW_COOKIE};
+pub use net::{Limits, serve_router};
+pub use reminders::reminder_settings;
+pub use widget::Widget;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -109,6 +116,9 @@ pub struct App {
     mailing: calendars::Fetching,
     google_endpoints: Endpoints,
     google: google::Google,
+    /// Grows with each change made in the widget or from a notification, so that the main
+    /// window reads its page again.
+    elsewhere: AtomicI64,
     /// Set when this server is the inside of the Windows app.
     desktop: Option<Desktop>,
 }
@@ -172,6 +182,7 @@ impl App {
             mailing: Default::default(),
             google_endpoints: config.google,
             google: Default::default(),
+            elsewhere: AtomicI64::new(0),
             desktop,
         });
         app.ensure_setup_code()?;
@@ -180,6 +191,13 @@ impl App {
 
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes a form sent from the widget.
+    fn came_from(&self, back: Option<&str>) {
+        if back == Some("/widget") {
+            self.elsewhere.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// While the account has no password, a setup code is waiting. Read from the database every
@@ -267,8 +285,7 @@ fn asset(kind: &'static str, content: &'static str) -> Response {
         .into_response()
 }
 
-/// Builds every route the server answers. Serve it with the peer address:
-/// `into_make_service_with_connect_info::<SocketAddr>()`.
+/// Builds every route the server answers. [`serve`] gives it the peer address it needs.
 pub fn router(app: Arc<App>) -> Router {
     // Everything added here needs a sign-in.
     let signed_in = Router::new()
@@ -332,6 +349,9 @@ pub fn router(app: Arc<App>) -> Router {
                 .route("/settings/vault", post(notes::save_settings))
                 .route("/settings/vault/folder", post(notes::choose_folder))
                 .route("/settings/vault/forget", post(notes::forget))
+                .route("/widget/pin", post(widget::pin))
+                .route("/settings/widget", post(widget::save_settings))
+                .route("/settings/reminders", post(reminders::save_settings))
                 .route("/accounts/google", post(calendar_pages::sign_in_google))
                 .route(
                     "/accounts/google/cancel",
@@ -358,11 +378,30 @@ pub fn router(app: Arc<App>) -> Router {
         api::router(app.clone())
     };
 
+    // The widget has a page of its own for "not signed in yet": the setup code stays in the
+    // main window. In the app, every request already carries the window key.
+    let widget = if app.desktop.is_some() {
+        Router::new()
+            .route("/widget", get(widget::page))
+            .route("/widget/open", post(widget::open))
+    } else {
+        Router::new()
+    };
+
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/app.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("../assets/app.css")) }),
+        )
+        .route(
+            "/widget.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../assets/widget.js"),
+                )
+            }),
         )
         .route(
             "/app.js",
@@ -377,6 +416,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/login", get(auth::login_page).post(auth::sign_in))
         .route("/logout", post(auth::sign_out))
         .merge(signed_in)
+        .merge(widget)
         .layer(DefaultBodyLimit::max(256 * 1024))
         .merge(api)
         .layer(from_fn_with_state(app.clone(), auth::guard))
@@ -394,6 +434,15 @@ pub fn address_from_env() -> anyhow::Result<SocketAddr> {
     };
     text.parse()
         .with_context(|| format!("TODOHUB_ADDR must look like {DEFAULT_ADDRESS}, not {text:?}"))
+}
+
+/// Answers on `listener` with the usual limits until `stop` is done.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    app: Arc<App>,
+    stop: impl Future<Output = ()>,
+) -> std::io::Result<()> {
+    serve_router(listener, router(app), Limits::default(), stop).await
 }
 
 /// Asks the running server on this computer whether it is healthy.

@@ -1,6 +1,9 @@
 //! Tasks, dates, repeat rules and quick entry. No network or files.
 
+pub mod agenda;
+pub mod place;
 mod quick;
+pub mod remind;
 mod repeat;
 mod words;
 
