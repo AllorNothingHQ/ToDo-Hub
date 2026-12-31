@@ -3,6 +3,10 @@
 version = 2
 # A crate of ours that nobody maintains fails the check. One further down is named in docs/security.md.
 unmaintained = "workspace"
+ignore = [
+    # chrono is ours too only because the repeat rules (rrule) speak it. No vulnerability is known.
+    { id = "RUSTSEC-2026-0543", reason = "needed by rrule's API" },
+]
 
 [licenses]
 version = 2
