@@ -39,4 +39,4 @@ Each kind can be switched off, and the times can be changed, under Settings. "Hi
 
 ## The name Windows shows
 
-Windows shows notifications only for a program ID it knows. At the first notification the app writes `HKCU\Software\Classes\AppUserModelId\io.github.allornothinghq.todo-hub` with its name and icon. That works for a build run from `target\release`. An installer can set the same ID on its Start menu shortcut; uninstalling should remove the key.
+Windows shows notifications only for a program ID it knows. At the first notification the app writes `HKCU\Software\Classes\AppUserModelId\io.github.allornothinghq.todo-hub` with its name and icon. That works for a build run from `target\release`. The installer sets the same ID on its Start menu shortcut, and uninstalling removes the key. See [install.md](install.md).

@@ -2,26 +2,15 @@
 
 One place for your to-dos, the unfinished tasks in your Obsidian vault, and the appointments in your calendars and email. It runs on your own computer or server.
 
-**Status: in development. No release yet.** Your own to-dos, the tasks in your Obsidian vault Apple and Google calendars and appointments from email work in the web page and in the Windows app, and the two stay in step: build it yourself to try it. There is no installer yet. Email has only been tried against test mail servers so far.
+**Version 0.1.0.** Install it on [Windows, Unraid or a Raspberry Pi](docs/install.md), from the [releases](https://github.com/AllorNothingHQ/ToDo-Hub/releases) and the image [`allornothing/todo-hub`](https://hub.docker.com/r/allornothing/todo-hub). The Windows installer is not code-signed, so Windows warns about an unknown publisher. Calendars and mail have been tested against test servers. What is protected, and the limits: [docs/security.md](docs/security.md).
 
 ## The problem it solves
 
 Tasks sit in notes, appointments sit in several calendars, and some appointments only exist in an email. ToDo-Hub shows them together, by day.
 
-## Planned for the first release
+Drafts of the screens are in [docs/mockups](docs/mockups). The design rules are in [DESIGN.md](DESIGN.md).
 
-- [x] Your own to-dos: lists, tags, priorities, due dates, repeats and quick entry ("buy milk Monday")
-- [x] A Windows app that works offline and stays in sync with a server on Unraid or a Raspberry Pi
-- [x] Unfinished tasks from an Obsidian vault: tick them or add a line under them
-- [x] Appointments from several Apple calendar accounts, read only
-- [x] Appointments from several Google calendar accounts, read only
-- [x] Appointments found in several Google and Apple mailboxes, read only
-- [x] Month, week and agenda views
-- [ ] A Windows desktop widget with the next 3 days
-
-Drafts of the screens are in [docs/mockups](docs/mockups). Download the folder and open `index.html`. The design rules are in [DESIGN.md](DESIGN.md).
-
-## What works now
+## What it does
 
 - To-dos with lists, tags, priorities, due date and time, repeats and notes. Tick, untick, edit, delete.
 - Today (with overdue) and Upcoming.
@@ -108,7 +97,7 @@ docker compose logs
 
 ## Windows app
 
-Build it on Windows. It needs the WebView2 runtime, which Windows 11 already has.
+[Install it](docs/install.md#windows), or build it on Windows. It needs the WebView2 runtime, which Windows 11 already has.
 
 ```sh
 cargo build --release -p todo-hub-desktop
@@ -158,10 +147,8 @@ The server itself speaks plain HTTP. Keep it on your home network, or put HTTPS 
 
 ## Back up
 
-Stop the server or quit the app, and copy the data folder (`todo-hub.db` and the files next to it, `signin.key` among them). After you restore an older copy on the server, connected PCs send it what it lost. A PC connected after that copy was made has to be connected again. A PC you removed after it can connect again with its old token, so remove it once more.
-
-The file `sync.token` only works for the Windows account that made it. On another PC or account, connect again.
+Stop the server or quit the app, and copy the whole data folder. Details, restore and removal: [docs/install.md](docs/install.md#what-a-backup-holds).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licences of the parts it is built from: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

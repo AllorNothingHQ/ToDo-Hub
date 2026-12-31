@@ -29,6 +29,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp "target/$target/release/todo-hub" /todo-hub
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+LABEL org.opencontainers.image.title="ToDo-Hub" \
+      org.opencontainers.image.source="https://github.com/AllorNothingHQ/ToDo-Hub" \
+      org.opencontainers.image.licenses="MIT"
+ARG VERSION="dev"
+LABEL org.opencontainers.image.version="$VERSION"
+COPY LICENSE THIRD-PARTY-NOTICES.txt /usr/share/doc/todo-hub/
 COPY --from=build /todo-hub /usr/local/lib/todo-hub/todo-hub
 COPY --chmod=755 deploy/todo-hub.sh /usr/local/bin/todo-hub
 ENV TODOHUB_ADDR=0.0.0.0:20190 TODOHUB_DATA_DIR=/data AUTH_USERNAME=admin PUID=99 PGID=100

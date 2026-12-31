@@ -4424,7 +4424,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-calendars"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "chrono",
@@ -4441,14 +4441,14 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "todo-hub-desktop"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "aon-signin",
@@ -4469,7 +4469,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-mail"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "html5ever",
  "jiff",
@@ -4486,7 +4486,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-server"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "aon-signin",
@@ -4516,7 +4516,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-store"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -4529,7 +4529,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-sync"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "http",
@@ -4553,7 +4553,7 @@ dependencies = [
 
 [[package]]
 name = "todo-hub-vault"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
  "tempfile",

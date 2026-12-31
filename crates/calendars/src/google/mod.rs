@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::fetch::{Event, Fetched, Found, Known, MAX_CALENDARS, Read};
+#[cfg(feature = "test-server")]
 use crate::rules::origin;
 
 pub use signin::{SignIn, Signed, sign_in};
