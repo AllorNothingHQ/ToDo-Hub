@@ -365,6 +365,7 @@ fn open_and_work(
         commands,
         data,
         screens: Vec::new(),
+        put: None,
         theme: None,
     }
     .run(received);

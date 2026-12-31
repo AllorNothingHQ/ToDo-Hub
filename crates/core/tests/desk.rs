@@ -6,7 +6,7 @@ use jiff::civil::{date, time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use todo_hub_core::agenda::groups;
-use todo_hub_core::place::{Place, Rect, Screen, place};
+use todo_hub_core::place::{Place, Rect, Screen, moved_to, place};
 use todo_hub_core::remind::{Candidate, Kind, Settings, Summary, due, message, ready, summary_day};
 
 fn zone(name: &str) -> TimeZone {
@@ -269,6 +269,22 @@ fn a_screen_that_is_gone_or_smaller_brings_the_window_back_into_view() {
     let first = place(None, &screens);
     assert_eq!((first.x, first.y), (1920 - 340 - 16, 16));
     assert_eq!(place(None, &[]).width, 340);
+}
+
+#[test]
+fn where_the_program_put_the_window_does_not_replace_the_kept_place() {
+    let at = |x| Place {
+        x,
+        y: 16,
+        width: 340.0,
+        height: 560.0,
+    };
+    // Its screen is gone: the window is put somewhere else. The kept place stays.
+    let mut put = Some(at(1564));
+    assert_eq!(moved_to(at(1564), &mut put), None);
+    // The person moves it, also back to where it was put: both are kept.
+    assert_eq!(moved_to(at(300), &mut put), Some(at(300)));
+    assert_eq!(moved_to(at(1564), &mut put), Some(at(1564)));
 }
 
 #[test]

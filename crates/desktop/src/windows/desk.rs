@@ -12,7 +12,7 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, Url, WebviewUrl,
     WebviewWindowBuilder, Wry,
 };
-use todo_hub_core::place::{HEIGHT, Place, Rect, Screen, WIDTH, place};
+use todo_hub_core::place::{HEIGHT, Place, Rect, Screen, WIDTH, moved_to, place};
 use todo_hub_server::{App, Shell, WINDOW_COOKIE, Widget};
 
 use super::{WINDOW, open_in_browser, show, system};
@@ -76,6 +76,8 @@ pub struct Worker {
     pub data: std::path::PathBuf,
     /// The screens as last seen.
     pub screens: Vec<Screen>,
+    /// Where the program itself last put the widget, until the person moves it.
+    pub put: Option<Place>,
     /// The look last given to the widget.
     pub theme: Option<Theme>,
 }
@@ -237,31 +239,40 @@ impl Worker {
             .collect())
     }
 
-    fn keep_place(&self, window: &tauri::WebviewWindow) -> anyhow::Result<()> {
+    /// Where the window is now; nothing while it is minimized or has no size.
+    fn place_of(window: &tauri::WebviewWindow) -> anyhow::Result<Option<Place>> {
         if window.is_minimized()? {
-            return Ok(());
+            return Ok(None);
         }
         let at = window.outer_position()?;
         let size = window
             .inner_size()?
             .to_logical::<f64>(window.scale_factor()?);
         if size.width < 1.0 || size.height < 1.0 {
-            return Ok(());
+            return Ok(None);
         }
-        let now = Place {
+        Ok(Some(Place {
             x: at.x,
             y: at.y,
             width: size.width.round(),
             height: size.height.round(),
+        }))
+    }
+
+    fn keep_place(&mut self, window: &tauri::WebviewWindow) -> anyhow::Result<()> {
+        let Some(now) = Self::place_of(window)? else {
+            return Ok(());
         };
-        if self.app.widget()?.place != Some(now) {
-            self.app.set_widget_place(now)?;
+        if let Some(moved) = moved_to(now, &mut self.put)
+            && self.app.widget()?.place != Some(moved)
+        {
+            self.app.set_widget_place(moved)?;
         }
         Ok(())
     }
 
     /// Moves and sizes the window, with room for its frame.
-    fn put(&self, window: &tauri::WebviewWindow, saved: Option<Place>) -> anyhow::Result<()> {
+    fn put(&mut self, window: &tauri::WebviewWindow, saved: Option<Place>) -> anyhow::Result<()> {
         let (outer, inner) = (window.outer_size()?, window.inner_size()?);
         let frame = (
             outer.width.saturating_sub(inner.width),
@@ -284,11 +295,12 @@ impl Worker {
         // The position first: on another screen, Windows scales the size on the way.
         window.set_position(PhysicalPosition::new(rect.x, rect.y))?;
         window.set_size(size)?;
+        self.put = Self::place_of(window)?;
         Ok(())
     }
 
     /// A new window each time it is shown: only then does Windows leave the keyboard where it is.
-    fn make(&self, widget: Widget, theme: Option<Theme>) -> anyhow::Result<()> {
+    fn make(&mut self, widget: Widget, theme: Option<Theme>) -> anyhow::Result<()> {
         let blank = Url::parse("about:blank")?;
         let ours = self.origin.origin();
         let builder = WebviewWindowBuilder::new(&self.handle, WIDGET, WebviewUrl::External(blank));

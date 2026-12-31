@@ -57,6 +57,16 @@ fn pixels(logical: f64, scale: f64) -> u32 {
     (logical * scale).round() as u32
 }
 
+/// Where the person moved the window to, if they did. `put` is where the program put it itself,
+/// for example because its screen is gone: that must not replace the kept place.
+pub fn moved_to(now: Place, put: &mut Option<Place>) -> Option<Place> {
+    if *put == Some(now) {
+        return None;
+    }
+    *put = None;
+    Some(now)
+}
+
 /// The window's rectangle: where it was if that is still in view, else in view again. `screens`
 /// has the main screen first.
 pub fn place(saved: Option<Place>, screens: &[Screen]) -> Rect {
