@@ -1,0 +1,37 @@
+# Checked in CI: known security problems, licences and where crates come from.
+[advisories]
+version = 2
+# A crate of ours that nobody maintains fails the check. One further down is named in docs/security.md.
+unmaintained = "workspace"
+ignore = [
+    # chrono is ours too only because the repeat rules (rrule) speak it. No vulnerability is known.
+    { id = "RUSTSEC-2026-0543", reason = "needed by rrule's API" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# Our own crates.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

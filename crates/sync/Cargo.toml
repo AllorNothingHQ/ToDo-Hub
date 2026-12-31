@@ -28,7 +28,7 @@ windows-dpapi = "0.2"
 todo-hub-mail = { path = "../mail", features = ["test-server"] }
 serde_json = "1"
 todo-hub-calendars = { path = "../calendars", features = ["test-server"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 axum = "0.8"
 tempfile = "3"
 todo-hub-core = { path = "../core" }

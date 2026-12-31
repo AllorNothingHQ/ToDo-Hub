@@ -23,17 +23,28 @@ use desk::{Checks, Command, Desk, WIDGET, Worker};
 const WINDOW: &str = "main";
 const LOG: &str = "desktop.log";
 const LOG_LIMIT: u64 = 1_000_000;
+/// Ends the running app. The installer and the uninstaller use it before they touch the program.
+const QUIT: &str = "--quit";
 
 pub fn run() {
     let result = tauri::Builder::default()
         // Must come first: a second start only brings up the running one.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if !args.iter().any(|arg| arg == system::AUTOSTART) {
+            if args.iter().any(|arg| arg == QUIT) {
+                app.exit(0);
+            } else if !args.iter().any(|arg| arg == system::AUTOSTART) {
                 show(app);
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| start(app.handle()))
+        .setup(|app| {
+            // Nothing was running to end.
+            if std::env::args().any(|arg| arg == QUIT) {
+                app.handle().exit(0);
+                return Ok(());
+            }
+            start(app.handle())
+        })
         .on_window_event(|window, event| {
             // Closing hides it: the tray keeps the app and its sync running.
             match event {

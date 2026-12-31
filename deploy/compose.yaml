@@ -1,0 +1,20 @@
+# ToDo-Hub from the published image, for a Raspberry Pi (64-bit) or any Linux server.
+#   docker compose up -d
+#   docker compose logs        (the setup code for the first login)
+# Update: docker compose pull && docker compose up -d
+services:
+  todo-hub:
+    image: allornothing/todo-hub:0.1.0
+    container_name: todo-hub
+    ports: ["20190:20190"]
+    volumes: ["./todo-hub-data:/data"]
+    environment:
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    restart: unless-stopped

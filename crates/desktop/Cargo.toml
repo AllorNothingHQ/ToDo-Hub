@@ -25,7 +25,7 @@ test = false
 aon-signin = { path = "../aon-signin" }
 anyhow = "1"
 jiff = "0.2"
-tauri = { version = "2.13", features = ["tray-icon"] }
+tauri = { version = "2.13", features = ["tray-icon", "custom-protocol"] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-winrt-notification = "0.8"
